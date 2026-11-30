@@ -1,4 +1,4 @@
-// 斗罗远程正文 workshop.js 2.1.0
+// 斗罗远程正文 workshop.js 2.1.1
 // 斗罗创意工坊卡内入口：由 创意工坊/site/entry/build.mjs 生成，源码在 entry/src、shared 和 变量系统/源码/开局/存档.js，别手改。连接 https://douluo.730107129.xyz
 (() => {
 'use strict';
@@ -221,11 +221,11 @@ const KIND_OPS = { entry: OPS, regex: OPS, script: OPS, avatar: ['add', 'replace
 const LIMITS = {
   name: 200,
   keys: 500,
-  entryContent: 2_000_000,
+  entryContent: 10_000_000,
   regexFind: 200_000,
-  regexReplace: 4_000_000,
-  scriptContent: 16_000_000,
-  scriptData: 1_000_000,
+  regexReplace: 20_000_000,
+  scriptContent: 100_000_000,
+  scriptData: 10_000_000,
   greeting: 1_000_000,
   luckItems: 100,
 };
@@ -2313,7 +2313,7 @@ const { EntryError } = m_entry_src_host;
 const { luckClashWithInstalled, readLuckRows, writeLuckRows } = m_entry_src_luck;
 const { sha256Bytes, sha256Hex } = m_entry_src_sha256;
 const { BACKUP_BOOK, KEEP_PREFIX, deleteBackups, readBackups, readState, writeBackups, writeState } = m_entry_src_store;
-const ENTRY_VERSION = '1.1.0';
+const ENTRY_VERSION = '1.1.1';
 const KIND_LABEL = { entry: '条目', regex: '正则', script: '脚本', luck: '气运词条', avatar: '头像', save: '存档' };
 const OP_LABEL = { add: '新添', replace: '替换', disable: '停用' };
 
