@@ -1,0 +1,436 @@
+{
+  "version": "3.0.0",
+  "major": 3,
+  "repo": "1798547983tt/douluo-card-scripts",
+  "cdns": [
+    "https://testingcf.jsdelivr.net/gh/",
+    "https://cdn.jsdelivr.net/gh/",
+    "https://fastly.jsdelivr.net/gh/"
+  ],
+  "channels": [
+    "https://testingcf.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json",
+    "https://cdn.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json",
+    "https://fastly.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json",
+    "https://raw.githubusercontent.com/1798547983tt/douluo-card-scripts/main/channels.json"
+  ],
+  "wait": 4000,
+  "notes": [
+    "3.0.0 重磅更新：废除等效等级，实装全维度指数级综合战力体系（常态战力 / 实战战力 / 三大乘区拆解 / 折算境界），支持九彩神龙变、观音有泪破防伤神等原作名场面真实数值演算",
+    "实装 2d10 发前真随机对抗骰与四道防口胡硬拦截机制（输入企图降级、遭遇立档门、隐藏战斗审查、guardBattle 变量硬回滚、正文违例红条与五大主动战术指令）",
+    "实装卡内整卡一键热更新系统：开局封面与游戏内状态栏双入口，支持跨大版本原地升级脚本树、局部正则、主世界书、内置头像与角色卡版本号，从此告别重导角色卡"
+  ],
+  "loaderTemplate": "// 斗罗远程脚本加载器。卡里只放这一小段，脚本正文放在 GitHub，经 jsDelivr 下载后在本 iframe 里运行，\n// 和正文直接写在卡里时完全一样（同一个 iframe、同一套酒馆助手全局函数）。\n// 卡里写死保底版本；同一大版本出了修 bug 的小版本，刷新页面就自动用上，不用重新导卡。\n// 正文自己负责清理（pagehide）。这一段由 变量系统/源码/远程/远程.py 生成，不要手改。\nconst DL_REMOTE = \"__DL_REMOTE_CFG__\";\nconst DL_REMOTE_RESOLVER = \"__DL_RESOLVER__\";\n\nawait (async (cfg) => {\n  const W = window.parent;\n  const R = W.__DL_REMOTE_V1__ || (W.__DL_REMOTE_V1__ = new W.Function(DL_REMOTE_RESOLVER)());\n  const ver = await R.version(cfg);\n  const head = '// 斗罗远程正文 ' + cfg.file + ' ' + ver + '\\n';\n  const tail = '\\n// 斗罗远程正文结束\\n';\n\n  // 只等到响应头：慢网下载正文不设上限，免得大文件下到一半被掐掉\n  async function getText(url) {\n    const ac = new AbortController();\n    const t = setTimeout(() => ac.abort(), cfg.headWait || 15000);\n    let r;\n    try {\n      r = await fetch(url, { signal: ac.signal });\n    } finally {\n      clearTimeout(t);\n    }\n    if (!r.ok) throw new Error('HTTP ' + r.status);\n    const text = await r.text();\n    // 镜像返回错误页（200 的 HTML）、下到一半断了、拿错了文件或版本：换下一个镜像\n    if (!text.startsWith(head) || !text.endsWith(tail)) throw new Error('内容不完整或不是这个文件');\n    return text;\n  }\n\n  const errors = [];\n  for (const cdn of cfg.cdns) {\n    const url = cdn + cfg.repo + '@' + ver + '/dist/' + cfg.file;\n    let text;\n    try {\n      text = await getText(url);\n    } catch (e) {\n      errors.push(cdn + '：' + (e && e.name === 'AbortError' ? '超时' : (e && e.message) || e));\n      continue;\n    }\n    // 下载成功才运行，而且只运行一次：正文自己出错就照常报错，不会换镜像再跑一遍\n    const blob = URL.createObjectURL(new Blob([text, '//# sourceURL=' + url + '\\n'], { type: 'text/javascript' }));\n    try {\n      await import(blob);\n    } finally {\n      URL.revokeObjectURL(blob);\n    }\n    R.note(cfg.name, { version: ver, url, at: Date.now() });\n    console.info('[斗罗远程] ' + cfg.name + ' ' + ver + ' ← ' + cdn);\n    return;\n  }\n  R.note(cfg.name, { version: ver, error: errors.join('；'), at: Date.now() });\n  const msg = '斗罗卡的脚本「' + cfg.name + '」从网上下载失败（' + ver + '）：' + errors.join('；');\n  console.error('[斗罗远程] ' + msg);\n  if (R.shouldToast() && typeof toastr !== 'undefined') {\n    toastr.error('斗罗卡的部分脚本没能从网上下载（jsDelivr 连不上）。检查网络后刷新页面；详情见浏览器控制台。', '斗罗宇宙', { timeOut: 12000 });\n  }\n  throw new Error(msg);\n})(DL_REMOTE);\n",
+  "resolverCode": "// 斗罗远程脚本·版本解析器（主窗口里只建一份，所有远程脚本共用）。\n// 这段是函数体：卡内加载器用 new window.parent.Function(这段)() 在主窗口里建出来。\n// 放在主窗口而不是脚本自己的 iframe 里，是因为切聊天时 iframe 会被拆掉，挂在拆掉的 iframe 上的 Promise 永远不会完成。\n//\n// 版本规则（Q21 A：卡里只认一个大版本）：\n//   - 卡里写死一个保底版本 min（合卡那一刻的版本，GitHub 上的 tag 永远在）；\n//   - 渠道文件 channels.json（放在默认分支上）写着每个大版本当前最新的小版本，比如 {\"1\": \"1.0.3\"}；\n//   - 本页第一次要版本时：本机记过就直接用（不等网络，后台再问一次渠道，下次刷新生效）；没记过就去问渠道，最多等 wait 毫秒；\n//   - 永远不低于 min；渠道里别的大版本、格式不对的一律不认；问不到就用 min。\n// 同一页面里所有脚本拿到的是同一个版本（memo），不会出现一半新一半旧。\nconst memo = new Map();\nconst loaded = Object.create(null);\nlet lastToast = 0;\n\nconst isSemver = (v) => typeof v === 'string' && /^\\d+\\.\\d+\\.\\d+$/.test(v);\nconst valid = (v, major, allowCross = false) => isSemver(v) && (allowCross || major === 'auto' || Number(v.split('.')[0]) === major);\nconst cmp = (a, b) => {\n  const x = a.split('.').map(Number);\n  const y = b.split('.').map(Number);\n  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];\n};\nconst atLeast = (min, v) => (v && cmp(v, min) > 0 ? v : min);\nconst store = (() => {\n  try {\n    return window.localStorage;\n  } catch (_) {\n    return null;\n  }\n})();\nconst read = (k) => {\n  try {\n    return store ? store.getItem(k) : null;\n  } catch (_) {\n    return null;\n  }\n};\nconst write = (k, v) => {\n  try {\n    if (store) store.setItem(k, v);\n  } catch (_) {\n    /* 隐私模式、存储满了：下次再问渠道 */\n  }\n};\n\nasync function fetchJson(url, ms) {\n  const ac = new AbortController();\n  const t = setTimeout(() => ac.abort(), ms);\n  try {\n    const r = await fetch(url, { cache: 'no-cache', signal: ac.signal });\n    if (!r.ok) throw new Error('HTTP ' + r.status);\n    return await r.json();\n  } finally {\n    clearTimeout(t);\n  }\n}\n\n/** 同时问所有渠道：第一个有效回答到了以后再等 300 毫秒，收一个更高的；全失败或超时给 null */\nfunction ask(cfg) {\n  const wait = cfg.wait || 4000;\n  return new Promise((resolve) => {\n    let best = null;\n    let left = cfg.channels.length;\n    let grace = null;\n    let over = false;\n    const done = () => {\n      if (over) return;\n      over = true;\n      clearTimeout(hard);\n      clearTimeout(grace);\n      resolve(best);\n    };\n    const hard = setTimeout(done, wait);\n    if (!left) done();\n    for (const url of cfg.channels) {\n      fetchJson(url, wait)\n        .then((j) => {\n          if (!j || typeof j !== 'object') return;\n          const autoMap = j.auto && typeof j.auto === 'object' ? j.auto : null;\n          let v = null, allowCross = false;\n          if (cfg.major === 'auto') {\n            v = j.latest;\n            allowCross = true;\n          } else if (autoMap && isSemver(autoMap[String(cfg.major)])) {\n            v = autoMap[String(cfg.major)];\n            allowCross = Number(v.split('.')[0]) >= Number(cfg.major);\n          } else {\n            v = j[String(cfg.major)];\n          }\n          if (!valid(v, cfg.major, allowCross)) return;\n          best = best && cmp(best, v) >= 0 ? best : v;\n          if (!grace) grace = setTimeout(done, 300);\n        })\n        .catch(() => {})\n        .finally(() => {\n          left -= 1;\n          if (!left) done();\n        });\n    }\n  });\n}\n\n/** 本页面这一仓库这一大版本用哪个小版本（不含保底，保底由各脚本自己套） */\nfunction pick(cfg) {\n  const key = cfg.repo + '@' + cfg.major;\n  if (memo.has(key)) return memo.get(key);\n  const lsKey = 'dl-remote:' + key;\n  const saved = read(lsKey);\n  const fresh = ask(cfg).then((v) => {\n    if (v) write(lsKey, v);\n    return v;\n  });\n  const okSaved = isSemver(saved) && (cfg.major === 'auto' || Number(saved.split('.')[0]) >= Number(cfg.major));\n  const p = okSaved ? Promise.resolve(saved) : fresh;\n  memo.set(key, p);\n  return p;\n}\n\nreturn {\n  async version(cfg) {\n    return atLeast(cfg.min, await pick(cfg));\n  },\n  /** 记一笔：哪个脚本从哪里、按哪个版本装上了（查问题时在控制台看 window.__DL_REMOTE_V1__.loaded） */\n  note(name, info) {\n    loaded[name] = info;\n  },\n  /** 好几个脚本一起失败时只弹一次 */\n  shouldToast() {\n    const now = Date.now();\n    if (now - lastToast < 15000) return false;\n    lastToast = now;\n    return true;\n  },\n  loaded,\n};\n",
+  "scripts": [
+    {
+      "name": "斗罗楼层",
+      "id": "a8e4f2c6-91d3-4b7a-b5e0-6c2d9f1a3e72",
+      "remote": true,
+      "file": "floor.js",
+      "enabled": true,
+      "info": "正文显示：<story> 幕签画成每条回复开头的小卡片，{全名}「说的话」画成头像、名字和气泡（主角在右边），<scene> 转场画成一条分隔，<skill> 技能签画成带魂环的技能卡（年限、颜色、效果先从这一层的变量取）；人名自动上色。主题和动效跟斗罗状态栏走，头像用斗罗头像脚本里的内置图。\n变量更新：AI 回复里的 UpdateVariable 块排成可折叠的“变量更新”卡片，写到一半时显示“变量更新中”；每层 AI 回复末尾留快照徽章位（由斗罗状态栏填）。\n脚本按钮“排除渲染”：填起始和结束标签，隐藏它们包着的内容（比如预设输出的思维链）；另外自动去掉 thinking、think 等常见预设标签。\n叙事核心：核心脚本登记的块标签（如 <瞥视>）按核心的样子画；<核心审查> 由正则从显示和发给 AI 的内容里去掉，调试时把脚本变量“显示核心审查”改成 true，会在正文前显示一张折叠的“核心审查”卡。\n以上都只改显示，聊天记录里的原文不改。\n发给 AI 之前：删掉 MVU 的状态占位符；变量更新块只保留最近 3 层，写到一半的一律删掉。层数在脚本变量“保留更新块层数”里改。世界书里的格式示例不受影响。",
+      "button": {
+        "enabled": true,
+        "buttons": [
+          {
+            "name": "排除渲染",
+            "visible": true
+          }
+        ]
+      },
+      "data": {
+        "保留更新块层数": 3,
+        "排除渲染起始标签": "",
+        "排除渲染结束标签": "",
+        "显示核心审查": false
+      }
+    },
+    {
+      "name": "斗罗ZOD",
+      "id": "5d1c7a3e-2b84-4f0e-9c61-8a3f2e7d4b10",
+      "remote": true,
+      "file": "zod.js",
+      "enabled": true,
+      "info": "斗罗 1–4 变量结构（3.0.0）：AI 写错类型时回退默认值；按外界日期从幕索引定位当前幕并排好原作事件；计算全维度综合战力（常态战力、实战战力、三大乘区拆解、折算境界）与敌我对比倍率；执行 guardBattle 防口胡硬回滚；强制九环、99 级上限、斗铠字数；跨部转场归档旧部人物、收束蝴蝶效应。需要先启用 MVU 脚本（MagVarUpdate）。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗剧情窗口",
+      "id": "628f803d-445b-4489-b579-ec3ae7dca75b",
+      "remote": true,
+      "file": "story-window.js",
+      "enabled": true,
+      "info": "世界书里的幕条目平时关着，这个脚本只打开当前幕和按真实时间顺序排在后面的几幕（默认后 4 幕，可跨篇、跨部），其余幕关掉；另外打开当前部和下一部的“剧情篇章”索引（斗四只开自己）。\n当前幕先看最新一层变量的 时空.当前幕；为空（前史、幕间）时按外界日期推；没有变量时看最新回复的 <story> 幕签；都认不出就不动世界书。AI 开写前同步一次，生成结束、楼层增删改、换聊天、MVU 写完变量后再算。只改名字与幕标题完全一致的条目和四条索引，别的条目不碰。\n叙事核心条目（叙事核心·<核心>·设定 / 审查、[mvu_update]叙事核心·<核心>·变量更新规则）：只开当前聊天选中的核心那几条，别的核心的关掉，不看自动开关。\n脚本按钮“剧情窗口”打开面板：自动开关、锚点后再开几幕（0–4）、移动时提示、当前窗口、缺了哪些幕条目、按当前楼层重算。设置存在脚本变量里。开关写在世界书里，同一张卡的所有聊天共用。需要先启用 MVU 和斗罗ZOD。",
+      "button": {
+        "enabled": true,
+        "buttons": [
+          {
+            "name": "剧情窗口",
+            "visible": true
+          }
+        ]
+      },
+      "data": {
+        "自动剧情窗口": true,
+        "剧情窗口后几幕": 4,
+        "窗口移动时提示": false
+      }
+    },
+    {
+      "name": "斗罗开局",
+      "id": "fac7d5dc-7707-4c98-b96e-67c731258d91",
+      "remote": true,
+      "file": "opening.js",
+      "enabled": true,
+      "info": "开场白里写 <开局创建角色> 时，0 楼换成封面菜单：开始游戏 / 读取存档 / 创意工坊（本聊天有没落笔的草稿时多一项“继续建档”）。开始游戏打开全屏建档页：择部 → 时点（篇、幕、原作事件）→ 叙事核心 → 身份 → 武魂 → 修为与魂环 → 附加 → 落笔。叙事核心八选一（无核心、万年黑幕、全员嘉豪、神界污染、做减求空、诸神围观、衣冠修罗、诸天猎场），落笔后锁定，只有“重新开局”能换；七个“斗罗核心·…”脚本一直开着即可，只有选中的核心起作用。武魂可选单武魂、双生、三生（标签写进变量）；每个魂环默认按年限着色，也可以自选魂环颜色（龙神彩色、银龙王淡金、修罗红金、海神蓝金、罗刹紫金、生命绿、三眼金猊玫瑰金、伊莱克斯灰等，或自拟颜色词、色号）。原作角色跳过武魂、魂环和附加，兽身跳过魂环。魂技只填名称和类型，效果交给 AI。\n落笔时一次做完：写 0 楼变量并读回核对、按斗罗剧情窗口的设置打开幕条目和剧情篇章索引、记下开局记录、从输入框发出开局消息；发出前任何一步失败都会撤回。消息没能自动发出时，它会留在输入框里，手动发出即可。\n开局后 0 楼显示只读的开局档案卡。脚本按钮“重新开局”：只剩开场白时可用，先把 0 楼变量还原成开局前的样子，再打开建档页。\n存档：落笔页点“保存存档”起名存下（最多 30 份，落笔成功另自动存一份“上次开局”）；封面“读取存档”里可读取（直接到落笔页，可回任何一步改）、改名、导出、导入、删除、发布到创意工坊。存档存在酒馆全局变量里（换浏览器连同一个酒馆也在），本浏览器另留一份备份。\n草稿按聊天存在本浏览器。标题字体从 jsDelivr 加载，加载不到就用系统字体。需要先启用 MVU、斗罗ZOD；头像来自斗罗头像脚本（可不开）；创意工坊入口要启用斗罗创意工坊脚本。",
+      "button": {
+        "enabled": true,
+        "buttons": [
+          {
+            "name": "重新开局",
+            "visible": true
+          }
+        ]
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗创意工坊",
+      "id": "3d9b6a52-8f1e-4c37-b0a4-5e2c71d9f846",
+      "remote": true,
+      "file": "workshop.js",
+      "enabled": true,
+      "info": "斗罗创意工坊：点输入框上方的「创意工坊」按钮，或开局页里的“创意工坊”。浏览玩家作品（叙事核心、气运、金手指、世界书、正则、脚本、头像包、开局存档），用 Discord 登录后一键导入，随时一键卸载。\n写入酒馆前一定会弹确认框，含代码的项标红、动到核心脚本的标黄；被替换、停用的原版内容备份在世界书「斗罗创意工坊·备份（勿删）」里，卸载时从那里还原，请别删它。\n导入的气运词条包自动并入开局页“天书命盘”；头像存进 user/images/dl-workshop-avatars，由“斗罗头像”脚本显示；导入的存档出现在开局页“读取存档”里。\n导入记录存在这个酒馆的设置里，连不上网站时也能卸载。打开卡时会匿名查一次导入过的作品有没有新版本（一天最多一次）。需要酒馆助手 4.11 以上。",
+      "button": {
+        "enabled": true,
+        "buttons": [
+          {
+            "name": "创意工坊",
+            "visible": true
+          }
+        ]
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗小手机",
+      "id": "7b2e9c41-d3a6-4f58-9e17-c4a0b5d82f63",
+      "remote": true,
+      "file": "phone.js",
+      "enabled": true,
+      "info": "魂导通讯器（小手机）：右下角悬浮钮（可拖动）或脚本按钮“小手机”打开。\n魂讯：给正文里互留了联系方式的人发消息，TA 按性格、此刻处境和对你的好感回复；交战、昏迷、身故时不回，好感跌到“敌意”以下可能拉黑你（回到“陌路”自动解除）。群聊：拉几个人建群，你说一句，有人接话、有人不理，也可能全都回。可以发图片（存在本聊天里，给 AI 的是你写的画面描述）。\n名册：人物取自状态栏变量；变量 人物.X.联系方式 为 true 才能聊（AI 在正文里交换联系方式时会写；漏写时可在名帖里手动登记）。头像跟状态栏的头像设置和创意工坊导入的头像走，魂环颜色跟变量里的魂环颜色走。\n平行线：另一条没被你影响过的原作时间线。“镜湖”论坛和评说每隔几层正文按你最近做的事更新；可以给原线的人写信、跨线回帖。\n主动消息：正文推进几层（默认至少隔 4 层）后，好感高、最近聊过、被正文里的事触动的人会主动发私聊、在群里开话头，原线的人也可能来信；可在设置里关掉或调间隔。\n最近的手机消息会写进正文上下文（默认倒数第 2 层，带最近 6 条），正文里的角色会记得。\n设置：六套主题（蓝银皇、冰火两仪、史莱克、武魂殿、星际联邦、传灵塔）、动效、跟随酒馆接口或单独配一个 OpenAI 兼容接口、注入层数与条数、回复规则、导出 / 清空。聊天记录存在这个聊天的聊天变量里（换聊天就是另一部手机），设置和自定义接口密钥只存在本浏览器。\n手机回复用酒馆助手的 generateRaw 静默生成，不占正文的发送按钮。需要先启用 MVU 与斗罗ZOD；头像来自斗罗头像脚本（可不开）。",
+      "button": {
+        "enabled": true,
+        "buttons": [
+          {
+            "name": "小手机",
+            "visible": true
+          }
+        ]
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗状态栏",
+      "id": "3f9b6d1e-7a25-4c8f-a0d4-e1b7c5a29f36",
+      "remote": true,
+      "file": "status-bar.js",
+      "enabled": true,
+      "info": "斗罗状态栏：输入框上方常驻底栏（魂环头像、称号与等级、三条资源、当前幕、在场人物、交战提示），展开为主角｜在场｜人物志｜原作｜行囊｜势力｜神途｜战斗｜设置面板；九套主题（原版手札、终端、森林按当前部自动切换；另有环柱版式的海神、星穹，魂卡版式的琉璃、冰晶，锋势版式的雷霆、六翼圣辉，在设置里选）；每层快照徽章可回看当时状态。只读显示，变量由 MVU 维护。需要先启用 MVU 与斗罗ZOD；快照徽章的位置由斗罗楼层脚本提供。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗核心·万年黑幕",
+      "id": "0578ff10-b50c-4e66-8b1c-9582152c189c",
+      "remote": true,
+      "file": "core-wannianheimu.js",
+      "enabled": true,
+      "info": "叙事核心“万年黑幕·伪神唐王”的变量结构和显示。七个核心脚本可以一直开着：只有开局选了这个核心的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管 叙事核心 这一块（斗罗ZOD 不用改）；每轮更新后把关，核心不能被改走或删掉。\n显示：给正文登记这个核心的专属标签，给状态栏加一个以核心命名的页签和底栏标记。核心条目的世界书开关由斗罗剧情窗口负责。\n结局：最新一层写下 <结局> 以后，这个聊天不再往下推进（发送、继续、重新生成、右滑都拦下）；想重来就删掉结局那一层。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗核心·全员嘉豪",
+      "id": "a681237d-f263-4768-8b7e-d239a676eb50",
+      "remote": true,
+      "file": "core-quanyuanjiahao.js",
+      "enabled": true,
+      "info": "叙事核心“全员嘉豪·排面至上”的变量结构和显示。七个核心脚本可以一直开着：只有开局选了这个核心的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管 叙事核心 这一块（斗罗ZOD 不用改）；每轮更新后把关，核心不能被改走或删掉。\n显示：给正文登记这个核心的专属标签，给状态栏加一个以核心命名的页签和底栏标记。核心条目的世界书开关由斗罗剧情窗口负责。\n结局：最新一层写下 <结局> 以后，这个聊天不再往下推进（发送、继续、重新生成、右滑都拦下）；想重来就删掉结局那一层。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗核心·神界污染",
+      "id": "359a890f-a109-43c8-8131-f50919deb307",
+      "remote": true,
+      "file": "core-shenjiewuran.js",
+      "enabled": true,
+      "info": "叙事核心“神界污染·飞升骗局”的变量结构和显示。七个核心脚本可以一直开着：只有开局选了这个核心的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管 叙事核心 这一块（斗罗ZOD 不用改）；每轮更新后把关，核心不能被改走或删掉。\n显示：给正文登记这个核心的专属标签，给状态栏加一个以核心命名的页签和底栏标记。核心条目的世界书开关由斗罗剧情窗口负责。\n结局：最新一层写下 <结局> 以后，这个聊天不再往下推进（发送、继续、重新生成、右滑都拦下）；想重来就删掉结局那一层。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗核心·做减求空",
+      "id": "c47e19a2-6d38-4b51-9e24-8a1f3c7d5b09",
+      "remote": true,
+      "file": "core-zuojianqiukong.js",
+      "enabled": true,
+      "info": "叙事核心“做减求空·斩我见真”的变量结构和显示。七个核心脚本可以一直开着：只有开局选了这个核心的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管 叙事核心 这一块（斗罗ZOD 不用改）；每轮更新后把关，核心不能被改走或删掉。\n显示：给正文登记这个核心的专属标签，给状态栏加一个以核心命名的页签和底栏标记。核心条目的世界书开关由斗罗剧情窗口负责。\n结局：最新一层写下 <结局> 以后，这个聊天不再往下推进（发送、继续、重新生成、右滑都拦下）；想重来就删掉结局那一层。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗核心·诸神围观",
+      "id": "8b3d52e4-1f7a-49c6-a382-6e9b0d4c7f18",
+      "remote": true,
+      "file": "core-zhushenweiguan.js",
+      "enabled": true,
+      "info": "叙事核心“诸神围观·神座打赏”的变量结构和显示。七个核心脚本可以一直开着：只有开局选了这个核心的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管 叙事核心 这一块（斗罗ZOD 不用改）；每轮更新后把关，核心不能被改走或删掉。\n显示：给正文登记这个核心的专属标签，给状态栏加一个以核心命名的页签和底栏标记。核心条目的世界书开关由斗罗剧情窗口负责。\n结局：最新一层写下 <结局> 以后，这个聊天不再往下推进（发送、继续、重新生成、右滑都拦下）；想重来就删掉结局那一层。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗核心·衣冠修罗",
+      "id": "d74a2c91-5e3b-48f2-9a64-1c8e3b7d50f2",
+      "remote": true,
+      "file": "core-yiguanxiuluo.js",
+      "enabled": true,
+      "info": "叙事核心“衣冠修罗·皆为利往”的变量结构和显示。七个核心脚本可以一直开着：只有开局选了这个核心的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管 叙事核心 这一块（斗罗ZOD 不用改）；每轮更新后把关，核心不能被改走或删掉。\n显示：给正文登记这个核心的专属标签，给状态栏加一个以核心命名的页签和底栏标记。核心条目的世界书开关由斗罗剧情窗口负责。\n结局：最新一层写下 <结局> 以后，这个聊天不再往下推进（发送、继续、重新生成、右滑都拦下）；想重来就删掉结局那一层。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗核心·诸天猎场",
+      "id": "9e2f6b48-3c1d-47a5-8d92-6f4a1e8c73b5",
+      "remote": true,
+      "file": "core-zhutianliechang.js",
+      "enabled": true,
+      "info": "叙事核心“诸天猎场·夺舍迷局”的变量结构和显示。七个核心脚本可以一直开着：只有开局选了这个核心的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管 叙事核心 这一块（斗罗ZOD 不用改）；每轮更新后把关，核心不能被改走或删掉。\n显示：给正文登记这个核心的专属标签，给状态栏加一个以核心命名的页签和底栏标记。核心条目的世界书开关由斗罗剧情窗口负责。\n结局：最新一层写下 <结局> 以后，这个聊天不再往下推进（发送、继续、重新生成、右滑都拦下）；想重来就删掉结局那一层。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗金手指·未来模拟器",
+      "id": "e1a4c8d2-5f37-4b90-8c12-7a6e9d4b2f01",
+      "remote": true,
+      "file": "gf-weilaimoniqi.js",
+      "enabled": true,
+      "info": "金手指“未来模拟器”：未来三日推演（行动 / 死法）与任务结算。\n六个金手指脚本可以一直开着：只有开局选了这个金手指的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管顶层 金手指 这一块（斗罗ZOD 不用改）；面板互动直接改最新 AI 楼层的 stat_data.金手指，查看历史快照、AI 生成中或已结局时按钮禁用。\n显示：给正文登记 <系统>（及专属标签），给状态栏加一个系统页签与底栏标记。世界书条目由开局与斗罗剧情窗口按当前聊天自动开关。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗金手指·深蓝加点",
+      "id": "b3d7e9f1-6a48-4c02-9d23-8b7f0e5c3a02",
+      "remote": true,
+      "file": "gf-shenlanjiadian.js",
+      "enabled": true,
+      "info": "金手指“深蓝加点”：苦修折点、七层突破、魂环瓶颈与兽身渡劫锁停。\n六个金手指脚本可以一直开着：只有开局选了这个金手指的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管顶层 金手指 这一块（斗罗ZOD 不用改）；面板互动直接改最新 AI 楼层的 stat_data.金手指，查看历史快照、AI 生成中或已结局时按钮禁用。\n显示：给正文登记 <系统>（及专属标签），给状态栏加一个系统页签与底栏标记。世界书条目由开局与斗罗剧情窗口按当前聊天自动开关。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗金手指·诸天代打",
+      "id": "c5e8f0a2-7b59-4d13-ae34-9c801f6d4b03",
+      "remote": true,
+      "file": "gf-zhutiandaida.js",
+      "enabled": true,
+      "info": "金手指“诸天代打”：诸天星门召唤、承载上限、轮次与冷却、底牌召唤。\n六个金手指脚本可以一直开着：只有开局选了这个金手指的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管顶层 金手指 这一块（斗罗ZOD 不用改）；面板互动直接改最新 AI 楼层的 stat_data.金手指，查看历史快照、AI 生成中或已结局时按钮禁用。\n显示：给正文登记 <系统>（及专属标签），给状态栏加一个系统页签与底栏标记。世界书条目由开局与斗罗剧情窗口按当前聊天自动开关。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗金手指·签到打卡",
+      "id": "d7f901b3-8c6a-4e24-bf45-ad91207e5c04",
+      "remote": true,
+      "file": "gf-qiandaodaka.js",
+      "enabled": true,
+      "info": "金手指“签到打卡”：名地首签、大陆图、连签火链与跳时不计断签。\n六个金手指脚本可以一直开着：只有开局选了这个金手指的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管顶层 金手指 这一块（斗罗ZOD 不用改）；面板互动直接改最新 AI 楼层的 stat_data.金手指，查看历史快照、AI 生成中或已结局时按钮禁用。\n显示：给正文登记 <系统>（及专属标签），给状态栏加一个系统页签与底栏标记。世界书条目由开局与斗罗剧情窗口按当前聊天自动开关。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗金手指·抽奖",
+      "id": "a901b2c4-9d7b-4f35-8056-be02318f6d05",
+      "remote": true,
+      "file": "gf-choujiang.js",
+      "enabled": true,
+      "info": "金手指“抽奖”：六色奖池掷骰、10/50 保底、60 抽起彩率递增与 10% 气运词条。\n六个金手指脚本可以一直开着：只有开局选了这个金手指的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管顶层 金手指 这一块（斗罗ZOD 不用改）；面板互动直接改最新 AI 楼层的 stat_data.金手指，查看历史快照、AI 生成中或已结局时按钮禁用。\n显示：给正文登记 <系统>（及专属标签），给状态栏加一个系统页签与底栏标记。世界书条目由开局与斗罗剧情窗口按当前聊天自动开关。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗金手指·跨时代聊天群",
+      "id": "f213c4d6-ae8c-4046-9167-cf1342907e06",
+      "remote": true,
+      "file": "gf-kuashidailiaotianqun.js",
+      "enabled": true,
+      "info": "金手指“跨时代聊天群”：斗罗跨时代异时空群聊、威望五档、剧透、红包与小手机联动。\n六个金手指脚本可以一直开着：只有开局选了这个金手指的聊天才有动作，别的聊天里什么都不做。\n变量：在斗罗ZOD 之外另登记一份结构，只管顶层 金手指 这一块（斗罗ZOD 不用改）；面板互动直接改最新 AI 楼层的 stat_data.金手指，查看历史快照、AI 生成中或已结局时按钮禁用。\n显示：给正文登记 <系统>（及专属标签），给状态栏加一个系统页签与底栏标记。世界书条目由开局与斗罗剧情窗口按当前聊天自动开关。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗宗门血脉",
+      "id": "8ccd199f-ccf5-470c-b19e-15d6e1d3f35b",
+      "remote": true,
+      "file": "sect-bloodline.js",
+      "enabled": true,
+      "info": "宗门、血脉、成就的前端接线（变量结构和每轮把关在斗罗ZOD）。\n正文：<宗务>（宗门令结算、月报、完工、突破、变故、收徒、下界见闻）画成卷轴卡，<血脉>（觉醒、返祖、变异、融合、压制）按品阶上色，<编年>（换代后的宗门史）画成时间轴。\n状态栏宗门页：“下宗门令”记一条待办进最新 AI 楼层，下一轮正文结算；“传承”换代——同部从门人里挑传人，当场写好新主角并发出换代消息；跨部先掷兴衰档（可花一半底蕴重掷一次），再打开开局向导建传人（部、叙事核心、金手指锁定）。查看历史快照、AI 生成中、已结局时不能操作。\n成就：160 条，每轮变量更新后判定；本局解锁存在聊天变量，图鉴（跨聊天）存在全局变量，本浏览器另留一份。开局、换代那一刻已满足的不算解锁。\n需要先启用 MVU、斗罗ZOD、斗罗楼层、斗罗状态栏；跨部换代要启用斗罗开局。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗头像",
+      "id": "c2d7a914-5e63-4b0f-8a1d-7f3e6b9c4d25",
+      "remote": false,
+      "file": "avatar.js",
+      "enabled": true,
+      "info": "内置 65 张人物头像（60 人，192px WebP），供斗罗状态栏和斗罗楼层共用；带别名表（如唐乐就是斗4 的唐舞麟、娜娜就是斗4 的古月娜）。唐三、唐舞麟、蓝轩宇、马红俊、钱磊各有两张，默认自动挑，可在状态栏“设置 › 头像管理”里手动换。不启用也不影响别的脚本，只是头像退回程序生成的样子。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    },
+    {
+      "name": "斗罗配乐",
+      "id": "4f6b2a8e-1d93-4c57-b0e2-9a7c3f15d846",
+      "remote": false,
+      "enabled": true,
+      "info": "内置配乐 4 首（雨爱、一梦繁唐、破茧、不舍（星斗）），给斗罗状态栏的播放器用；不走远程，随卡带着。新一轮回复刚进入战斗时自动放一遍战斗曲（斗2 一梦繁唐，其余雨爱），放完就停，退出战斗不停，已经在放别的歌时不打断；可在状态栏“设置 › 配乐”里关掉自动播放、换战斗曲，或手动放任一首。不启用也不影响别的脚本，只是播放器里没有内置曲目。",
+      "button": {
+        "enabled": true,
+        "buttons": []
+      },
+      "data": {}
+    }
+  ],
+  "avatar": {
+    "file": "avatar.js",
+    "h53": "1d8df0e68cf232",
+    "bytes": 957638
+  },
+  "music": {
+    "repo": "1798547983tt/douluo-card-media",
+    "ready": false,
+    "full": {
+      "file": "music-full.js",
+      "h53": "12f246e80ca04b",
+      "bytes": 12482114
+    },
+    "lite": {
+      "file": "music-lite.js",
+      "h53": "0e4b5c0ebb8c69",
+      "bytes": 4479068
+    }
+  },
+  "regexes": [
+    {
+      "id": "3dcd92d1-4e97-4a3d-b0fb-d8cb79fe71af",
+      "scriptName": "斗罗核心审查（隐藏）",
+      "findRegex": "/<(?:核心审查|战斗审查)>[\\s\\S]*?(?:<\\/(?:核心审查|战斗审查)>|(?=^[ \\t]*<content>)|(?![\\s\\S]))/gim",
+      "replaceString": "",
+      "trimStrings": [],
+      "placement": [
+        2
+      ],
+      "disabled": false,
+      "markdownOnly": true,
+      "promptOnly": true,
+      "runOnEdit": true,
+      "substituteRegex": 0,
+      "minDepth": null,
+      "maxDepth": null
+    },
+    {
+      "id": "9d1f4c2a-6b3e-4e8f-a1c7-2f5d8b0e4a61",
+      "scriptName": "斗罗正文区（占位）",
+      "findRegex": "/^[ \\t]*<content>(?:(?!^[ \\t]*<content>)[\\s\\S])*?(?:<\\/content>|(?![\\s\\S]))/gim",
+      "replaceString": "<div data-dl-content=\"1\"></div>",
+      "trimStrings": [],
+      "placement": [
+        2
+      ],
+      "disabled": false,
+      "markdownOnly": true,
+      "promptOnly": false,
+      "runOnEdit": true,
+      "substituteRegex": 0,
+      "minDepth": null,
+      "maxDepth": null
+    },
+    {
+      "id": "4b7e2d91-0c5a-4f3b-9e86-7a1d3c5f2b08",
+      "scriptName": "斗罗正文区（更新块占位）",
+      "findRegex": "/^[ \\t]*<UpdateVariable>(?:(?!^[ \\t]*<UpdateVariable>)[\\s\\S])*?(?:<\\/UpdateVariable>|(?![\\s\\S]))/gim",
+      "replaceString": "<div data-dl-upd=\"1\"></div>",
+      "trimStrings": [],
+      "placement": [
+        2
+      ],
+      "disabled": false,
+      "markdownOnly": true,
+      "promptOnly": false,
+      "runOnEdit": true,
+      "substituteRegex": 0,
+      "minDepth": null,
+      "maxDepth": null
+    }
+  ],
+  "book": {
+    "书版本": "8ba99fe4a99d",
+    "标签": "3.0.0",
+    "条数": 1395,
+    "字节": 19474434
+  }
+}

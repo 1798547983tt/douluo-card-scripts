@@ -1,4 +1,4 @@
-// 斗罗远程正文 zod.js 2.2.0
+// 斗罗远程正文 zod.js 3.0.0
 // 斗罗ZOD：由 源码/build.py 生成，勿手改。源码见 源码/共用/规则.js、源码/共用/宗门血脉.js、源码/共用/修行簿.js、源码/zod/。
 import { registerMvuSchema } from "https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource/dist/util/mvu_zod.js";
 
@@ -257,9 +257,8 @@ function pianTable(index) {
   return rows;
 }
 
-// ───────── 力量尺度（ADR 0003）─────────
-const QUALITY_BONUS = Object.freeze({ 废: -5, 普通: 0, 优秀: 2, 顶级: 5, 神级: 10, 超神级: 15 });
-const GOD_LEVEL = Object.freeze({ 神官: 99, 三级神: 100, 二级神: 110, 一级神: 120, 神王: 150 });
+// ───────── 力量辅助（3.0.0 综合战力与对抗骰详见 共用/战力.js，ADR 0016）─────────
+const GOD_LEVEL = Object.freeze({ 神官: 99, 三级神: 100, 二级神: 110, 一级神: 120, 准神王: 135, 神王: 150 });
 const BEAST_POINTS = [[10, 10], [100, 24], [1e3, 44], [1e4, 70], [5e4, 86], [1e5, 95], [1e6, 109]];
 const FIERCE_POINTS = [[2e5, 98], [3e5, 100], [4e5, 101], [5e5, 103], [7e5, 105], [8e5, 108], [9e5, 108], [9.9e5, 109], [1e6, 109]];
 const NON_COMBAT_BEAST = /天梦冰蚕|非战斗魂兽|不擅战斗|无战斗力|无攻击力/u;
@@ -284,7 +283,7 @@ function linInterp(points, x) {
   }
   return points[points.length - 1][1];
 }
-// 魂兽修为年限 → 等效等级：十年 10、百年 24、千年 44、万年 70、十万年 95、凶兽 98–108（80万年帝天 108）、百万年战力型 109
+// 魂兽修为年限 → 魂力池容量参考阶（供 maxSoulPower 派生蓝条上限用）
 function beastLevel(years, fierce) {
   if (!isNum(years) || years <= 0) return 0;
   if (years >= 1e6) return 109;
@@ -299,113 +298,13 @@ function activeSoul(p) {
 }
 const hasSeat = (p) => !!(p && p.神途 && p.神途.神位);
 const isTrueGod = (p) => hasSeat(p) || !!(p && p.神阶 && GOD_LEVEL[p.神阶] >= 100);
-// 常态等效等级 = 原作数值折算 + 武魂品质（95 级以上不计）；天梦冰蚕等非战斗魂兽肉搏折算封顶 65
-function normalLevel(p, part) {
-  let base = 0;
-  if (isNum(p.魂力等级)) base = p.魂力等级;
-  else if (isNum(p.修为年限)) {
-    base = beastLevel(p.修为年限, p.凶兽);
-    if (isNonCombatBeast(p)) base = Math.min(base, 65);
-  }
-  const seat = p.神途 && p.神途.神位;
-  if (seat && part !== '斗4' && GOD_LEVEL[seat.神阶]) base = Math.max(base, GOD_LEVEL[seat.神阶]);
-  if (!seat && part !== '斗4' && GOD_LEVEL[p.神阶]) base = Math.max(base, GOD_LEVEL[p.神阶]);
-  let q = 0;
-  if (isNum(p.魂力等级)) {
-    const w = activeSoul(p);
-    if (w) {
-      if (base < 95) q = QUALITY_BONUS[w.品质] || 0;
-      else if (w.品质 === '超神级' && base < 120) q = 5;
-    }
-  }
-  return Math.max(0, Math.round(base + q + peakBonus(p, part, base + q)));
-}
-// 极限阶位（§27.5，本卡规则）：只给 99 级、未成神的人；准半神 +0、半神 +2、准神 +4，精神力到神元境再 +1。
-// 斗4 100 级就是神级，这一加成在斗4 不越过 99（准神在斗4 叫“半步神级”，只作显示）
 const PEAK_TIERS = Object.freeze(['准半神', '半神', '准神']);
-const PEAK_BONUS = Object.freeze({ 准半神: 0, 半神: 2, 准神: 4 });
-function peakBonus(p, part, sofar) {
-  if (p.魂力等级 !== 99 || isTrueGod(p) || (p.神阶 && GOD_LEVEL[p.神阶])) return 0;
-  let b = PEAK_BONUS[p.极限阶位] || 0;
-  const sp = p.精神力 || {};
-  if (!sp.神识 && spiritRealm(sp.点数, part) === '神元境') b += 1;
-  if (part === '斗4') b = Math.max(0, Math.min(b, 99 - sofar));
-  return b;
-}
 // 极限阶位的显示：斗3（及神界、英雄）用原名；斗4 准神叫半步神级、另两层不另标；斗1、斗2 不出现这三个词
 function peakLabel(tier, part) {
   if (!PEAK_TIERS.includes(tier)) return null;
   if (part === '斗1' || part === '斗2') return null;
   if (part === '斗4') return tier === '准神' ? '半步神级' : null;
   return tier;
-}
-// 斗铠 1–6 字宿主等级衰减曲线：严格单调不倒挂，1–3 字凡间封顶 99，4 字准神（99+4字=105），6 字不单靠斗铠破 140 神王线
-const ARMOR_BONUS_PTS = Object.freeze({
-  1: [[10, 8], [50, 8], [70, 6], [80, 4], [90, 2], [98, 1], [99, 0]],
-  2: [[10, 13], [60, 13], [70, 10], [80, 7], [90, 4], [95, 2], [98, 1], [99, 0]],
-  3: [[10, 18], [60, 18], [70, 15], [80, 11], [90, 6], [95, 3], [98, 1], [99, 0]],
-  4: [[10, 22], [70, 22], [80, 17], [85, 14], [90, 11], [95, 8], [99, 6], [100, 5], [110, 3], [120, 2], [150, 1]],
-  5: [[10, 26], [70, 26], [80, 19], [90, 14], [95, 11], [99, 9], [100, 9], [110, 7], [120, 5], [130, 3], [140, 2], [150, 2]],
-  6: [[10, 30], [70, 30], [80, 23], [90, 17], [95, 14], [99, 12], [100, 12], [110, 10], [120, 8], [130, 6], [135, 4], [140, 3], [150, 3]],
-});
-function armorBonus(words, normal, fit = null, isCore = false) {
-  const w = clampN(Math.round(Number(words) || 0), 1, 6);
-  const lv = Math.max(0, Number(normal) || 0);
-  const raw = linInterp(ARMOR_BONUS_PTS[w], lv);
-  const coreMul = isCore ? 0.6 : 1;
-  const fitMul = isNum(fit) ? clampN(0.5 + 0.5 * (clampN(fit, 0, 100) / 100), 0.5, 1) : 1;
-  let b = Math.round(raw * coreMul * fitMul);
-  if (w <= 3) {
-    if (lv >= 99) return 0;
-    b = Math.min(b, Math.max(0, 99 - Math.round(lv)));
-  }
-  if (w >= 4 && !isCore && lv >= 85 && lv < 99 && (fit == null || fit >= 60)) {
-    b = Math.max(b, 99 - Math.round(lv));
-  }
-  if (lv < 140 && Math.round(lv) + b >= 140) b = Math.max(0, 139 - Math.round(lv));
-  return Math.max(0, b);
-}
-// 当前 = 常态 + 加成（取最高）与保底取大 − 限制（累加），再压上限
-function currentLevel(normal, effects) {
-  let bonus = 0, floor = -Infinity, minus = 0, cap = Infinity;
-  for (const [, e] of entriesOf(effects)) {
-    const v = isNum(e && e.数值) ? e.数值 : 0;
-    if (e.类型 === '加成') bonus = Math.max(bonus, v);
-    else if (e.类型 === '保底') floor = Math.max(floor, v);
-    else if (e.类型 === '限制') minus += v;
-    else if (e.类型 === '上限') cap = Math.min(cap, v);
-  }
-  return Math.max(0, Math.round(Math.min(Math.max(normal + bonus, floor) - minus, cap)));
-}
-
-// 档差（本卡规则）：差 <5 势均力敌；5–10 差距明显；11–20 压制；>20 碾压；90 级以上每级按 3 级算；跨大层次直接碾压
-// 斗1–斗3 及神界/英雄中，100–109 为准神/高阶凶兽战力带，仅凝聚神位/神阶者算“神”，避免无神位凶兽或准神误触神凡免疫
-const adjLevel = (x) => (x <= 90 ? x : 90 + (x - 90) * 3);
-function bigTier(eq, part, seat) {
-  if (part === '斗4') return eq >= 150 ? 4 : eq >= 120 ? 3 : eq >= 110 ? 2 : eq >= 100 ? 1 : 0;
-  return seat ? 1 : 0;
-}
-const TIER_NAME = Object.freeze({ 斗4: ['非神', '神级', '真神', '超神', '神王'], 其他: ['凡人', '神'] });
-const NEED = Object.freeze({ 势均力敌: 0, 差距明显: 1, 压制: 2, 碾压: null });
-const bandOf = (a) => (a < 5 ? '势均力敌' : a <= 10 ? '差距明显' : a <= 20 ? '压制' : '碾压');
-/** h、o：{ 当前, 常态, 神位(bool) }。差值 = 主角当前 − 对方当前（原始等级差）；局面按折算后的差判定；
- *  大层次按常态与神位定，斗铠、领域这类临时加成不会把人抬成“神”。 */
-function gapOf(h, o, part) {
-  const d = h.当前 - o.当前, a = Math.abs(adjLevel(h.当前) - adjLevel(o.当前));
-  const nh = isNum(h.常态) ? h.常态 : h.当前, no = isNum(o.常态) ? o.常态 : o.当前;
-  const th = bigTier(nh, part, h.神位), to = bigTier(no, part, o.神位);
-  const names = part === '斗4' ? TIER_NAME.斗4 : TIER_NAME.其他;
-  if (th !== to) {
-    return { 局面: '碾压', 差值: d, 强方: th > to ? '主角' : '对方', 需越级条件: null, 说明: `跨大层次：${names[th]}对${names[to]}，只能逃、拖、求援或谈判` };
-  }
-  if (part === '斗4' && th > 0 && !!h.神位 !== !!o.神位) {
-    return { 局面: '差距明显', 差值: d, 强方: h.神位 ? '主角' : '对方', 需越级条件: 1, 说明: '有神位者对同阶野神' };
-  }
-  const 局面 = bandOf(a);
-  return {
-    局面, 差值: d, 强方: a < 5 ? '相当' : d > 0 ? '主角' : '对方', 需越级条件: NEED[局面],
-    说明: 局面 !== bandOf(Math.abs(d)) ? `90 级以上每级按 3 级算（折算后差 ${a}）` : '',
-  };
 }
 
 // ───────── 称号、下一道坎、精神力境界 ─────────
@@ -667,6 +566,1311 @@ function parseWalletHint(text, part) {
     return hit ? out : null;
   }
   return null;
+}
+
+/* 斗罗变量 · 3.0.0 全维度综合战力与 2d10 对抗骰裁决引擎（纯函数，不碰 DOM / z / 宿主）
+ * 依赖（同一作用域）：共用/规则.js；宗门血脉加载后可读 bloodTier / BLOOD_TIERS。
+ * 设计依据：ADR 0016（废除等效等级，改用全维度乘算战力、2d10 对抗骰与四闸防口胡裁决）。
+ */
+
+// ───────── 1. 基准修为战力标尺与双向折算 ─────────
+// 裸装 + 同级标准最佳配环下的修为基准锚点（对数线性插值，严格单调递增）
+const BASE_POWER_PTS = Object.freeze([
+  [0, 8], [1, 15], [10, 100], [20, 300], [30, 1000], [40, 3200],
+  [50, 10000], [60, 32000], [70, 120000], [80, 400000], [89, 1100000],
+  [90, 1500000], [91, 2200000], [92, 3300000], [93, 5000000], [94, 7500000],
+  [95, 16000000], [96, 24000000], [97, 36000000], [98, 55000000], [99, 90000000],
+  [100, 800000000], [110, 3000000000], [120, 12000000000], [135, 50000000000],
+  [150, 200000000000], [160, 500000000000],
+]);
+
+// 99 级极限斗罗三阶基准（准半神 9,000万 / 半神 1.5亿 / 准神 2.6亿；神元境再拔高 18%）
+const PEAK_BASE_POWER = Object.freeze({ 准半神: 90000000, 半神: 150000000, 准神: 260000000 });
+
+// 神位神阶基准（斗1–斗3 及神界/英雄；斗4 100+ 级与神阶取高）
+const GOD_BASE_POWER = Object.freeze({
+  神官: 90000000,
+  三级神: 800000000,
+  二级神: 3000000000,
+  一级神: 12000000000,
+  准神王: 50000000000,
+  神王: 200000000000,
+});
+
+// 魂兽与凶兽修为年限基准（已内含该年限魂兽常规体魄与本族基础血脉；帝天 80 万年常态约 3.8 亿）
+const BEAST_POWER_PTS = Object.freeze([
+  [1, 15], [10, 100], [100, 250], [1000, 4500], [10000, 120000],
+  [50000, 650000], [99999, 9500000], [100000, 18000000], [199999, 48000000],
+]);
+const FIERCE_POWER_PTS = Object.freeze([
+  [200000, 65000000], [300000, 100000000], [400000, 135000000],
+  [500000, 190000000], [700000, 280000000], [800000, 380000000],
+  [900000, 430000000], [990000, 480000000], [1000000, 520000000],
+]);
+
+// 对数空间的线性插值（y 取对数，保证指数曲线平滑）
+function expInterp(points, x) {
+  if (x <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i += 1) {
+    const [x0, y0] = points[i - 1], [x1, y1] = points[i];
+    if (x <= x1) {
+      const t = x1 === x0 ? 0 : (x - x0) / (x1 - x0);
+      return Math.exp(Math.log(y0) + t * (Math.log(y1) - Math.log(y0)));
+    }
+  }
+  const [x0, y0] = points[points.length - 2], [x1, y1] = points[points.length - 1];
+  const slope = (Math.log(y1) - Math.log(y0)) / Math.max(1, x1 - x0);
+  return Math.exp(Math.log(y1) + Math.min(30, x - x1) * slope);
+}
+
+// x 与 y 均取对数插值（用于魂兽年限）
+function logLogInterp(points, x) {
+  if (x <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i += 1) {
+    const [x0, y0] = points[i - 1], [x1, y1] = points[i];
+    if (x <= x1) {
+      const t = (Math.log10(Math.max(1, x)) - Math.log10(Math.max(1, x0))) / Math.max(1e-9, Math.log10(x1) - Math.log10(x0));
+      return Math.exp(Math.log(y0) + t * (Math.log(y1) - Math.log(y0)));
+    }
+  }
+  return points[points.length - 1][1];
+}
+
+/** 任意修为参考等级（0–160）对应的标准基准战力 */
+function basePowerAtLv(lv) {
+  if (!isNum(lv) || lv <= 0) return 8;
+  return Math.round(expInterp(BASE_POWER_PTS, clampN(lv, 0, 165)));
+}
+
+/** 由战力数值反推连续参考阶数（0–160，保留 1 位小数；供折算境界、宗门实力与旧成就条件无损映射） */
+function realmLvOfPower(power) {
+  const p = isNum(power) ? Math.max(8, power) : 8;
+  if (p <= BASE_POWER_PTS[0][1]) return 0;
+  for (let i = 1; i < BASE_POWER_PTS.length; i += 1) {
+    const [x0, y0] = BASE_POWER_PTS[i - 1], [x1, y1] = BASE_POWER_PTS[i];
+    if (p <= y1) {
+      // 99 级（9000万）与 100 级神级（8亿）之间是准神/高阶凶兽战力带（映射为 99.0–99.9，满 8 亿才算破百入神级）
+      if (x0 === 99 && x1 === 100) {
+        if (p < y1) {
+          const r = (Math.log(p) - Math.log(y0)) / (Math.log(y1) - Math.log(y0));
+          return Math.round((99 + r * 0.9) * 10) / 10;
+        }
+        return 100;
+      }
+      const t = (Math.log(p) - Math.log(y0)) / Math.max(1e-9, Math.log(y1) - Math.log(y0));
+      return Math.round((x0 + t * (x1 - x0)) * 10) / 10;
+    }
+  }
+  return 160;
+}
+
+/** 战力大数字可读化：850 / 3,200 / 12.5万 / 1,850万 / 3.80亿 / 2,000亿 */
+function fmtPower(n) {
+  if (!isNum(n) || n <= 0) return '0';
+  const v = Math.round(n);
+  if (v < 10000) return v.toLocaleString('en-US');
+  if (v < 100000000) {
+    const w = v / 10000;
+    const s = w >= 100 ? Math.round(w).toLocaleString('en-US') : w >= 10 ? w.toFixed(1).replace(/\.0$/, '') : w.toFixed(2).replace(/\.?0+$/, '');
+    return s + '万';
+  }
+  const y = v / 100000000;
+  if (y >= 10000) {
+    const wy = y / 10000;
+    return (wy >= 100 ? Math.round(wy).toLocaleString('en-US') : wy.toFixed(1).replace(/\.0$/, '')) + '万亿';
+  }
+  const s = y >= 100 ? Math.round(y).toLocaleString('en-US') : y >= 10 ? y.toFixed(1).replace(/\.0$/, '') : y.toFixed(2).replace(/0$/, '').replace(/\.$/, '');
+  return s + '亿';
+}
+
+/** 战力数值 → 直观折算境界评语（只读辅助显示，不参与判定） */
+function realmTextOfPower(power, part) {
+  if (!isNum(power) || power <= 0) return '凡俗未入流';
+  const p1 = part === '斗1';
+  if (power >= 150000000000) return '神王境战力';
+  if (power >= 40000000000) return part === '斗4' ? '约当准神王（135级+）' : '半步神王战力';
+  if (power >= 9500000000) return part === '斗4' ? '约当超神级（120级+）' : '约当一级神祇';
+  if (power >= 2400000000) return part === '斗4' ? '约当真神级（110级+）' : '约当二级神祇';
+  if (power >= 720000000) return part === '斗4' ? '约当神级（100级+）' : '约当三级神祇';
+  if (power >= 450000000) return '半步真神极境';
+  if (power >= 230000000) return part === '斗4' ? '约当半步神级' : '约当99级准神';
+  if (power >= 135000000) return p1 ? '约当99级绝世斗罗高段' : '约当99级半神';
+  if (power >= 80000000) return p1 ? '约当99级绝世斗罗' : '约当99级极限斗罗';
+  const lv = Math.max(1, Math.min(98, Math.round(realmLvOfPower(power))));
+  if (lv >= 95) return `约当 ${lv} 级${p1 ? '巅峰斗罗' : '超级斗罗'}`;
+  if (lv >= 91) return `约当 ${lv} 级封号斗罗`;
+  if (lv === 90) return '约当 90 级准封号';
+  const idx = clampN(Math.ceil(lv / 10) - 1, 0, 8);
+  const titles = ['魂士', '魂师', '大魂师', '魂尊', '魂宗', '魂王', '魂帝', '魂圣', '魂斗罗'];
+  return `约当 ${lv} 级${titles[idx]}`;
+}
+
+/** 魂兽修为年限 → 基准战力 */
+function beastBasePower(years, fierce) {
+  if (!isNum(years) || years <= 0) return 10;
+  if (years >= 1000000) return Math.round(520000000 * Math.pow(years / 1000000, 0.6));
+  if (fierce || years >= 200000) return Math.round(logLogInterp(FIERCE_POWER_PTS, Math.max(years, 200000)));
+  return Math.round(logLogInterp(BEAST_POWER_PTS, years));
+}
+
+// ───────── 2. 三大乘区全维度战力拆解 ─────────
+// 温和递减压缩：防止单一子项叠到离谱，同时不设死板硬上限
+function softGain(x, knee = 0.8, tail = 0.45) {
+  if (!isNum(x) || x <= 0) return x || 0;
+  return x <= knee ? x : knee + (x - knee) * tail;
+}
+
+const SOUL_QUALITY_GAIN = Object.freeze({
+  废: -0.30, 普通: 0, 优秀: 0.12, 顶级: 0.28, 神级: 0.65, 超神级: 1.20,
+});
+const BLOOD_TIER_GAIN = Object.freeze({
+  凡血: 0.04, 灵血: 0.10, 真灵: 0.22, 帝皇: 0.42, 至尊: 0.72, 太初: 1.25,
+});
+// 魂兽本体基准已含自身年限对应的常规血脉，仅超出年限预期的上位血脉计额外本源增幅
+function beastExpectedBloodGain(years, fierce) {
+  if (!isNum(years) || years <= 0) return 0;
+  if (years >= 700000) return 0.55;
+  if (fierce || years >= 200000) return 0.35;
+  if (years >= 100000) return 0.22;
+  if (years >= 10000) return 0.10;
+  return 0.04;
+}
+
+const LUCK_COMBAT_RE = /战力|交战|对敌|杀伐|破防|攻伐|强攻|暴击|锋芒|霸体|不败|越阶|越级|死战|血战|神威|剑意|枪意|拳意|锤意|无敌|护体|减伤|压制对手/u;
+const LUCK_COMBAT_TIER = Object.freeze({ 白: 0.03, 黄: 0.06, 紫: 0.10, 红: 0.16, 金: 0.25, 彩: 0.38, 厄: -0.08, 绝: -0.12 });
+
+// 标准最佳配环各环参考年限（两黄两紫五黑）
+const STD_RING_YEARS = Object.freeze([400, 700, 1500, 4500, 10000, 20000, 40000, 65000, 90000]);
+const BONE_SLOT_WEIGHT = Object.freeze({ 躯干: 1.5, 外附: 1.35, 头: 1.3, 右臂: 1.1, 左臂: 1.0, 左腿: 0.9, 右腿: 0.9 });
+const CORE_FORM_GAIN = Object.freeze({ 魂核: 0.12, 精神魂核: 0.14, 同位共振: 0.18, 阴阳互补: 0.24, 龙核: 0.26, 三魂核: 0.30 });
+const SELF_SKILL_GAIN = Object.freeze({ 初成: 0.04, 小成: 0.08, 大成: 0.14, 圆满: 0.22 });
+
+// 斗铠 1–6 字穿戴乘数（在宿主修为阶数上平滑衰减：低阶跨大阶，高阶稳步增幅且不虚胖）
+const ARMOR_MUL_PTS = Object.freeze({
+  1: [[10, 2.20], [50, 1.85], [70, 1.45], [80, 1.28], [90, 1.15], [99, 1.05], [120, 1.02]],
+  2: [[10, 3.20], [60, 2.40], [70, 1.85], [80, 1.52], [90, 1.28], [95, 1.15], [99, 1.08], [120, 1.03]],
+  3: [[10, 4.50], [60, 3.40], [70, 2.50], [80, 1.90], [90, 1.52], [95, 1.32], [99, 1.18], [120, 1.06]],
+  4: [[10, 6.50], [70, 4.50], [80, 3.20], [90, 2.45], [95, 2.15], [99, 1.95], [100, 1.55], [110, 1.32], [120, 1.18], [150, 1.08]],
+  5: [[70, 5.50], [90, 3.10], [99, 2.40], [100, 1.95], [110, 1.62], [120, 1.38], [135, 1.22], [150, 1.12]],
+  6: [[70, 7.00], [90, 3.80], [99, 2.95], [100, 2.45], [110, 2.05], [120, 1.75], [135, 1.48], [150, 1.25]],
+});
+
+const MECH_POWER_FLOOR = Object.freeze({ 白: 300, 黄: 3500, 紫: 25000, 黑: 250000, 红: 2500000 });
+const ARTIFACT_SUPER_RE = /海神三叉戟|三叉戟|修罗剑|修罗魔剑|修罗血剑|黄金龙枪|白银龙枪|银龙枪|天圣裂渊戟|龙神核心|龙神之心|永恒之眼|三界审判之剑|混沌之剑|恨地无环|审判天平|超神器/u;
+const ARTIFACT_HALF_RE = /半神器|伪神器|神器雏形|残片|仿品/u;
+const ARTIFACT_GAIN = Object.freeze({ 半神器: 0.25, 神器: 0.75, 超神器: 1.85 });
+
+const FUSION_SUPER_RE = /龙神变|九彩神龙|双神龙变|神王融合/u;
+const FUSION_GOD_RE = /双神共存|复活之光|璀璨中的凋零|黄金之路|极冻中的炽烈|天帝之锤|紫金蝶龙变|冰霜中的独舞|女神蝶/u;
+const FUSION_TOP_RE = /幽冥白虎|妖魅|冰雪飘零|黄金圣龙|天罗地网/u;
+const FUSION_TIER_MUL = Object.freeze({ 普通: 1.8, 顶级: 2.8, 神级: 4.5, 超神级: 8.0 });
+
+// 一次性杀器：定装魂导炮弹（1–12级）单发威能峰值 & 绝世唐门暗器表
+const SHELL_PEAK_POWER = Object.freeze({
+  1: 250, 2: 800, 3: 2800, 4: 9000, 5: 35000, 6: 150000,
+  7: 800000, 8: 6000000, 9: 180000000, 10: 700000000, 11: 2500000000, 12: 8500000000,
+});
+const HIDDEN_WEAPONS = Object.freeze([
+  { 名: '观音有泪', 匹配: /观音有泪/u, 峰值: 450000000, 法则破防: true, 耗空魂力: true, 需四绝: true, 说明: '无视防御一点穿透，命中可跨阶重创真神（受神躯不死性约束不秒满血真神），用后魂力归零' },
+  { 名: '佛怒唐莲', 匹配: /佛怒唐莲/u, 峰值: 35000000, 法则破防: false, 耗空魂力: false, 需四绝: false, 说明: '唐门绝顶机括范围轰炸，足以重创或轰杀寻常封号斗罗' },
+  { 名: '菩提血', 匹配: /菩提血/u, 峰值: 22000000, 法则破防: true, 耗空魂力: false, 需四绝: true, 说明: '凝血化晶破防奇袭' },
+  { 名: '阎王帖', 匹配: /阎王帖/u, 峰值: 12000000, 法则破防: false, 耗空魂力: false, 需四绝: false, 说明: '极致剧毒附骨针，无护体神光或极致净化者中则重创' },
+  { 名: '暴雨梨花针', 匹配: /暴雨梨花针/u, 峰值: 9000000, 法则破防: false, 耗空魂力: false, 需四绝: false, 说明: '二十七枚连珠攒射破护体罡气' },
+  { 名: '孔雀翎', 匹配: /孔雀翎/u, 峰值: 1800000, 法则破防: false, 耗空魂力: false, 需四绝: false, 说明: '三百六十五枚扇面暗器覆盖中低阶强者' },
+  { 名: '子母追魂夺命胆', 匹配: /追魂夺命胆/u, 峰值: 450000, 法则破防: false, 耗空魂力: false, 需四绝: false, 说明: '毒雾双球奇袭' },
+  { 名: '诸葛神弩', 匹配: /诸葛神弩/u, 峰值: 35000, 法则破防: false, 耗空魂力: false, 需四绝: false, 说明: '机括劲弩齐射威胁魂宗以下' },
+]);
+
+function inferArtifactTier(name, rawTier, desc) {
+  if (rawTier === '半神器' || rawTier === '神器' || rawTier === '超神器') return rawTier;
+  const text = `${name || ''} ${desc || ''}`;
+  if (ARTIFACT_SUPER_RE.test(text)) return '超神器';
+  if (ARTIFACT_HALF_RE.test(text)) return '半神器';
+  return '神器';
+}
+
+function inferFusionTier(name, rawTier, desc) {
+  if (rawTier === '普通' || rawTier === '顶级' || rawTier === '神级' || rawTier === '超神级') return rawTier;
+  const text = `${name || ''} ${desc || ''}`;
+  if (FUSION_SUPER_RE.test(text)) return '超神级';
+  if (FUSION_GOD_RE.test(text)) return '神级';
+  if (FUSION_TOP_RE.test(text)) return '顶级';
+  return '普通';
+}
+
+/** 生命大层次编号：斗4 以前 0=凡俗, 1=持神位真神, 2=神王；斗4 0=非神, 1=神级, 2=真神, 3=超神, 4=神王 */
+function lifeTierOf(p, part) {
+  const seat = p && p.神途 && p.神途.神位;
+  const rank = (seat && seat.神阶) || (p && p.神阶) || '';
+  const L = p && isNum(p.魂力等级) ? p.魂力等级 : 0;
+  if (part === '斗4') {
+    if (rank === '神王' || L >= 150) return 4;
+    if (rank === '准神王' || rank === '一级神' || L >= 120) return 3;
+    if (rank === '二级神' || L >= 110) return 2;
+    if (rank === '三级神' || L >= 100) return 1;
+    return 0;
+  }
+  if (rank === '神王') return 2;
+  if (seat || (rank && GOD_BASE_POWER[rank] >= 800000000)) return 1;
+  return 0;
+}
+
+/** 计算人物修为基准战力（尚未乘三大配置乘区） */
+function calcBasePower(p, part) {
+  if (!p) return 10;
+  let base = 10;
+  const isBeast = !isNum(p.魂力等级) && isNum(p.修为年限);
+  if (isNum(p.魂力等级)) {
+    base = basePowerAtLv(p.魂力等级);
+    if (p.魂力等级 === 99 && !isTrueGod(p)) {
+      if (PEAK_BASE_POWER[p.极限阶位]) base = Math.max(base, PEAK_BASE_POWER[p.极限阶位]);
+      const sp = p.精神力 || {};
+      if (!sp.神识 && spiritRealm(sp.点数, part) === '神元境') base = Math.round(base * 1.18);
+    }
+  } else if (isBeast) {
+    base = beastBasePower(p.修为年限, p.凶兽);
+    if (isNonCombatBeast(p)) base = Math.min(base, 45000);
+  }
+  const seat = p.神途 && p.神途.神位;
+  if (seat && GOD_BASE_POWER[seat.神阶]) base = Math.max(base, GOD_BASE_POWER[seat.神阶]);
+  if (!seat && p.神阶 && GOD_BASE_POWER[p.神阶]) base = Math.max(base, GOD_BASE_POWER[p.神阶]);
+  // 斗4 无神位野神同阶底蕴弱于持神位正神约 25%
+  if (part === '斗4' && p.神途 && p.神途.野神 && !seat && isNum(p.魂力等级) && p.魂力等级 >= 100) {
+    base = Math.round(base * 0.75);
+  }
+  return Math.max(8, Math.round(base));
+}
+
+/** 计算乘区一：天赋本源区（武魂品质、双生三生底蕴、血脉品阶×浓度×觉醒、战斗气运词条） */
+function calcOriginMultiplier(p, details) {
+  let sum = 0;
+  const isBeastOnly = !isNum(p && p.魂力等级) && isNum(p && p.修为年限);
+  const souls = entriesOf(p && p.武魂).filter(([, w]) => w && w.形态 !== '血脉');
+  const bloodRings = entriesOf(p && p.武魂).filter(([, w]) => w && w.形态 === '血脉');
+
+  if (souls.length) {
+    const cur = activeSoul(p) || souls[0][1];
+    const qg = SOUL_QUALITY_GAIN[cur && cur.品质] ?? 0;
+    if (qg !== 0) {
+      sum += qg;
+      details.push(`${cur.品质}武魂 ${qg > 0 ? '+' : ''}${Math.round(qg * 100)}%`);
+    }
+    if (souls.length >= 2) {
+      let extra = souls.length >= 3 ? 0.22 : 0.12;
+      const subRings = souls.filter(([, w]) => w !== cur).reduce((n, [, w]) => n + ((w && w.魂环 && w.魂环.length) || 0), 0);
+      if (subRings > 0) extra += Math.min(0.14, subRings * 0.015);
+      sum += extra;
+      details.push(`${souls.length >= 3 ? '三生' : '双生'}武魂底蕴 +${Math.round(extra * 100)}%`);
+    }
+  }
+  if (isNum(p && p.先天魂力) && p.先天魂力 >= 10) {
+    const inn = p.先天魂力 >= 20 ? 0.12 : 0.05;
+    sum += inn;
+  }
+
+  // 血脉（主血脉全额，其余副血脉折半；纯魂兽扣除自身年限已含的常规血脉底数防双算）
+  const bList = entriesOf(p && p.血脉).map(([bn, b]) => {
+    const tier = (b && b.品阶) || (typeof bloodTier === 'function' && b ? bloodTier(b.源位, b.浓度) : '凡血');
+    const baseG = BLOOD_TIER_GAIN[tier] || 0.04;
+    const pur = clampN(isNum(b && b.浓度) ? b.浓度 : 60, 0, 100);
+    const cap = Math.max(1, isNum(b && b.觉醒上限) && b.觉醒上限 > 0 ? b.觉醒上限 : 9);
+    const wake = clampN(isNum(b && b.觉醒层) ? b.觉醒层 : 0, 0, cap);
+    const g = baseG * (0.55 + 0.45 * (pur / 100)) * (0.55 + 0.45 * (wake / cap));
+    return { bn, tier, g };
+  }).sort((a, b) => b.g - a.g);
+
+  if (bList.length) {
+    let bg = bList[0].g + bList.slice(1).reduce((acc, x) => acc + x.g * 0.45, 0);
+    if (isBeastOnly) bg = Math.max(0, bg - beastExpectedBloodGain(p.修为年限, p.凶兽));
+    bg = softGain(bg, 1.0, 0.5);
+    if (bg >= 0.02) {
+      sum += bg;
+      details.push(`${bList[0].bn}（${bList[0].tier}）+${Math.round(bg * 100)}%`);
+    }
+  }
+  // 金龙王/血脉魂环额外气血威能
+  let brCount = 0;
+  for (const [, bw] of bloodRings) brCount += ((bw && bw.魂环) || []).length;
+  if (brCount > 0) {
+    const brg = Math.min(0.64, brCount * 0.07);
+    sum += brg;
+    details.push(`血脉魂环×${brCount} +${Math.round(brg * 100)}%`);
+  }
+
+  // 战斗相关气运词条（仅主角有，受控上限）
+  if (p && p.气运 && isObj(p.气运.词条)) {
+    let lg = 0;
+    for (const [, e] of entriesOf(p.气运.词条)) {
+      if (!e || e.状态 !== '生效') continue;
+      if (e.品阶 === '厄' || e.品阶 === '绝') {
+        if (/虚弱|重伤|反噬|体弱|折损/u.test(e.代价 || e.效果 || '')) lg += LUCK_COMBAT_TIER[e.品阶] || -0.08;
+      } else if (e.类别 === '体质' || e.类别 === '血脉' || LUCK_COMBAT_RE.test(e.效果 || '')) {
+        lg += LUCK_COMBAT_TIER[e.品阶] || 0.04;
+      }
+    }
+    lg = clampN(lg, -0.25, 0.55);
+    if (Math.abs(lg) >= 0.02) {
+      sum += lg;
+      details.push(`气运命格 ${lg > 0 ? '+' : ''}${Math.round(lg * 100)}%`);
+    }
+  }
+
+  return Math.max(0.55, Math.round((1 + softGain(sum, 0.85, 0.40)) * 1000) / 1000);
+}
+
+/** 计算乘区二：修为构筑区（魂环年限偏离［未填环NPC按标准配环兜底］、六部位+外附魂骨、魂核形态、有意识魂灵、精神力越阶、功法与自创魂技） */
+function calcBuildMultiplier(p, part, details) {
+  let sum = 0;
+  const isBeastOnly = !isNum(p && p.魂力等级) && isNum(p && p.修为年限);
+  const w = activeSoul(p);
+
+  // 2.1 魂环配置偏离（未记魂环的环位偏离记 0 = 默认享受标准最佳配环，NPC 简档绝不亏模）
+  if (w && Array.isArray(w.魂环) && w.魂环.length) {
+    let rg = 0;
+    w.魂环.forEach((r, idx) => {
+      if (!r) return;
+      if (r.神级) { rg += 0.20; return; }
+      const y = isNum(r.年限) ? r.年限 : null;
+      if (y != null && y >= 1000000) { rg += 0.34; return; }
+      if (r.凶兽 || (y != null && y >= 200000)) {
+        const yy = Math.max(200000, y || 200000);
+        rg += 0.18 + 0.07 * Math.log10(yy / 100000);
+        return;
+      }
+      if (y != null && y >= 100000) {
+        const gl = Math.max(1, Math.floor(y / 100000));
+        rg += 0.13 + 0.025 * (gl - 1);
+        return;
+      }
+      if (y != null && y > 0 && idx < STD_RING_YEARS.length) {
+        const std = STD_RING_YEARS[idx];
+        rg += clampN(0.055 * Math.log10(Math.max(10, y) / std), -0.05, 0.13);
+      }
+    });
+    rg = softGain(rg, 0.85, 0.5);
+    if (Math.abs(rg) >= 0.03) {
+      sum += rg;
+      details.push(`魂环配置 ${rg > 0 ? '+' : ''}${Math.round(rg * 100)}%`);
+    }
+  }
+
+  // 2.2 魂骨总成（躯干 > 外附 > 头 > 右臂 > 左臂 > 双腿 + 六件套共鸣）
+  const bones = entriesOf(p && p.魂骨);
+  if (bones.length) {
+    let bg = 0, mainSlots = 0;
+    for (const [slot, b] of bones) {
+      if (!b) continue;
+      const wt = BONE_SLOT_WEIGHT[slot] || 1.0;
+      if (slot !== '外附' && BONE_SLOT_WEIGHT[slot]) mainSlots += 1;
+      const y = isNum(b.年限) ? b.年限 : 10000;
+      let unit = 0.055;
+      if (y >= 1000000) unit = 0.26;
+      else if (y >= 200000) unit = 0.18 + 0.04 * Math.log10(y / 200000);
+      else if (y >= 100000) unit = 0.13;
+      else if (y >= 50000) unit = 0.085;
+      else if (y >= 10000) unit = 0.055;
+      else unit = 0.03;
+      bg += unit * wt;
+    }
+    if (mainSlots >= 6) bg += 0.30; // 全身六魂骨共鸣
+    bg = softGain(bg, 0.80, 0.5);
+    if (bg >= 0.02) {
+      sum += bg;
+      details.push(`魂骨×${bones.length}${mainSlots >= 6 ? '（满套共鸣）' : ''} +${Math.round(bg * 100)}%`);
+    }
+  }
+
+  // 2.3 魂核形态（开裂/受损/封印反扣；高阶凶兽基准已含 1 颗本命兽核）
+  const cores = Array.isArray(p && p.魂核) ? p.魂核 : [];
+  if (cores.length) {
+    let cg = 0;
+    for (const c of cores) {
+      if (!c) continue;
+      if (c.阶段 === '凝成') cg += CORE_FORM_GAIN[c.形态] || 0.12;
+      else if (c.阶段 === '雏形') cg += 0.04;
+      else if (c.阶段 === '开裂') cg -= 0.16;
+      else if (c.阶段 === '受损') cg -= 0.10;
+      else if (c.阶段 === '封印') cg -= 0.06;
+    }
+    if (isBeastOnly && p.修为年限 >= 100000 && cg > 0) cg = Math.max(0, cg - 0.16);
+    cg = clampN(cg, -0.35, 0.72);
+    if (Math.abs(cg) >= 0.03) {
+      sum += cg;
+      details.push(`魂核×${cores.length} ${cg > 0 ? '+' : ''}${Math.round(cg * 100)}%`);
+    }
+  }
+
+  // 2.4 有意识高阶魂灵助战
+  let spg = 0;
+  for (const [, sw] of entriesOf(p && p.武魂)) {
+    for (const [, sp] of entriesOf(sw && sw.魂灵)) {
+      if (!sp || sp.状态 !== '正常' || sp.有意识 === false) continue;
+      const y = isNum(sp.年限) ? sp.年限 : 0;
+      if (y >= 1000000) spg += 0.14;
+      else if (sp.凶兽 || y >= 200000) spg += 0.10;
+      else if (y >= 100000) spg += 0.06;
+      else if (y >= 10000) spg += 0.025;
+    }
+  }
+  spg = Math.min(0.38, spg);
+  if (spg >= 0.03) {
+    sum += spg;
+    details.push(`魂灵协同 +${Math.round(spg * 100)}%`);
+  }
+
+  // 2.5 精神力境界越阶与提前修出神识
+  const sp = (p && p.精神力) || {};
+  const L = isNum(p && p.魂力等级) ? p.魂力等级 : isBeastOnly ? Math.min(99, realmLvOfPower(beastBasePower(p.修为年限, p.凶兽))) : 0;
+  if (sp.神识 && !isTrueGod(p) && L < 100) {
+    sum += 0.45;
+    details.push('凡身修出神识 +45%');
+  } else if (isNum(sp.点数) && L > 0 && L < 100) {
+    const curRealm = SPIRIT_REALMS.indexOf(spiritRealm(sp.点数, part));
+    const expRealm = L < 20 ? 0 : L < 45 ? 1 : L < 70 ? 2 : L < 88 ? 3 : L < 98 ? 4 : 5;
+    const diff = curRealm - expRealm;
+    if (diff > 0) {
+      const sg = Math.min(0.32, diff * 0.11);
+      sum += sg;
+      details.push(`精神越阶（${SPIRIT_REALMS[curRealm]}）+${Math.round(sg * 100)}%`);
+    }
+  }
+
+  // 2.6 功法与自创魂技（取最高前 3 招熟练度 + 运转功法）
+  let artG = 0;
+  for (const [, a] of entriesOf(p && p.功法)) {
+    if (!a || (a.功法标签 && a.功法标签.运转中 === false)) continue;
+    const txt = `${a.熟练度 || ''} ${a.层数 || ''}`;
+    if (/圆满|浩瀚|大成|入微|第九|第八|第七|极境/u.test(txt)) artG += 0.08;
+    else if (/精通|小成|第六|第五|第四|芥子/u.test(txt)) artG += 0.05;
+    else artG += 0.025;
+  }
+  artG = Math.min(0.24, artG);
+
+  const moveScores = entriesOf(p && p.自创魂技).map(([, m]) => {
+    const prof = String((m && m.熟练度) || '');
+    for (const [k, v] of Object.entries(SELF_SKILL_GAIN)) if (prof.includes(k)) return v;
+    return 0.05;
+  }).sort((a, b) => b - a);
+  const moveG = Math.min(0.42, moveScores.slice(0, 3).reduce((a, b) => a + b, 0));
+  if (artG + moveG >= 0.03) {
+    sum += artG + moveG;
+    details.push(`功法与自创绝学 +${Math.round((artG + moveG) * 100)}%`);
+  }
+
+  return Math.max(0.60, Math.round((1 + softGain(sum, 0.90, 0.32)) * 1000) / 1000);
+}
+
+/** 穿戴斗铠独立乘数（含字数衰减、核心部件与契合度） */
+function calcArmorMul(armor, refLv) {
+  if (!armor || armor.状态 !== '穿戴中') return 1;
+  const w = clampN(Math.round(Number(armor.字数) || 1), 1, 6);
+  const fullMul = linInterp(ARMOR_MUL_PTS[w], Math.max(10, refLv));
+  const gain = Math.max(0, fullMul - 1);
+  const coreK = /核心/u.test(armor.形态 || '') ? 0.6 : 1;
+  const fitK = isNum(armor.契合度) ? clampN(0.5 + 0.5 * (clampN(armor.契合度, 0, 100) / 100), 0.5, 1) : 1;
+  return 1 + gain * coreK * fitK;
+}
+
+/** 整理枚举化与自动生效状态（封死 AI 手写 +999 超模加成） */
+const MANUAL_BUFF_MAP = Object.freeze({
+  小幅增幅: 0.15, 辅助增幅: 0.30, 秘法爆发: 0.35, 炸环死战: 0.75,
+});
+const MANUAL_DEBUFF_MAP = Object.freeze({
+  小幅受制: 0.15, 重创受制: 0.35, 法则封禁: 0.60,
+});
+
+function manualEffectRate(name, e) {
+  if (!e || e.自动) return 0;
+  const label = `${name || ''} ${e.档位 || ''} ${e.来源 || ''}`;
+  if (e.类型 === '限制') {
+    if (e.档位 && MANUAL_DEBUFF_MAP[e.档位]) return -MANUAL_DEBUFF_MAP[e.档位];
+    if (/封禁|封印|禁锢/u.test(label)) return -0.55;
+    if (/重伤|重创|反噬/u.test(label)) return -0.35;
+    const raw = Math.abs(Number(e.数值) || 0);
+    return -clampN(raw > 1 ? raw / 100 : raw || 0.15, 0.05, 0.65);
+  }
+  if (e.类型 === '加成') {
+    if (/炸环/u.test(label)) return 0.75;
+    if (e.档位 && MANUAL_BUFF_MAP[e.档位]) return Math.min(0.35, MANUAL_BUFF_MAP[e.档位]);
+    const raw = Number(e.数值) || 0;
+    // 旧式写 +5/+10 转为温和比例，严禁超过 +35%
+    const rate = raw > 1 ? Math.min(0.35, raw * 0.025) : raw;
+    return clampN(rate, 0, 0.35);
+  }
+  return 0;
+}
+
+/** 计算单人完整战力面板（常态战力、实战战力、折算境界、乘区拆解与超神器凡人负荷；双人融合技在 finishRoot 二次合算） */
+function calcPersonPower(p, part) {
+  const details = [];
+  const base = calcBasePower(p, part);
+  const mOrigin = calcOriginMultiplier(p, details);
+  const mBuild = calcBuildMultiplier(p, part, details);
+  const normal = Math.max(5, Math.round(base * mOrigin * mBuild));
+  const refLv = realmLvOfPower(normal);
+
+  // 乘区三：临场武装与状态折损
+  let stateAdd = 0;
+  let armorMul = 1;
+  let mechFloor = 0;
+  const g = (p && p.装备) || {};
+
+  // 武魂真身展开
+  for (const [wn, w] of entriesOf(p && p.武魂)) {
+    if (w && w.武魂真身 === '展开中') {
+      const avatarG = w.品质 === '超神级' ? 0.48 : w.品质 === '神级' ? 0.40 : 0.32;
+      stateAdd += avatarG;
+      details.push(`${wn}真身展开 +${Math.round(avatarG * 100)}%`);
+      break;
+    }
+  }
+
+  // 领域展开
+  for (const [dn, d] of entriesOf(p && p.领域)) {
+    if (!d || d.状态 !== '展开中') continue;
+    const pct = clampN(Number(d.加成百分比) || 0, 0, 200);
+    const dg = (d.层次 === '神级' ? 0.60 : 0.22) + (pct / 100) * 0.35;
+    stateAdd += dg;
+    details.push(`${dn}展开 +${Math.round(dg * 100)}%`);
+  }
+
+  // 斗铠与机甲（支持双甲流协同）
+  if (g.斗铠 && g.斗铠.状态 === '穿戴中') {
+    armorMul = calcArmorMul(g.斗铠, refLv);
+    if (armorMul > 1.01) details.push(`穿戴${cnSmall(g.斗铠.字数)}字斗铠 ×${armorMul.toFixed(2)}`);
+  }
+  if (g.机甲 && /驾驶|出战|启动|启用|作战/u.test(g.机甲.状态 || '')) {
+    mechFloor = MECH_POWER_FLOOR[g.机甲.颜色] || 0;
+  }
+
+  // 神器与超神器（取当前装备中增幅最高的一件；凡人低亲和催动超神器产生反噬负荷）
+  let bestArt = null;
+  let superBacklash = null;
+  for (const [an, art] of entriesOf(p && p.神途 && p.神途.神器)) {
+    if (!art || art.装备中 === false) continue;
+    const tier = inferArtifactTier(an, art.品级, art.说明);
+    const aff = clampN(isNum(art.亲和度) ? art.亲和度 : 50, 0, 100);
+    const affK = 0.35 + 0.65 * (aff / 100);
+    const ag = (ARTIFACT_GAIN[tier] || 0.5) * affK;
+    if (!bestArt || ag > bestArt.ag) bestArt = { an, tier, aff, ag };
+  }
+  if (bestArt) {
+    stateAdd += bestArt.ag;
+    details.push(`手持${bestArt.tier}「${bestArt.an}」+${Math.round(bestArt.ag * 100)}%`);
+    if (bestArt.tier === '超神器' && lifeTierOf(p, part) === 0 && bestArt.aff < 80) {
+      const hpCost = Math.max(5, Math.round((80 - bestArt.aff) * 0.35));
+      superBacklash = { 神器: bestArt.an, 亲和度: bestArt.aff, 每轮扣气血: hpCost, 说明: `凡身低亲和（${bestArt.aff}%）强催超神器，每回合反噬气血 ${hpCost}%` };
+    }
+  }
+
+  // 手写临场生效状态（严格受控）
+  let manualBuff = 0, manualDebuff = 0;
+  for (const [en, ef] of entriesOf(p && p.生效状态)) {
+    const r = manualEffectRate(en, ef);
+    if (r > 0) manualBuff = Math.max(manualBuff, r);
+    else if (r < 0) manualDebuff += -r;
+  }
+  stateAdd += manualBuff;
+
+  let combat = normal * armorMul * (1 + stateAdd);
+  if (mechFloor > 0) {
+    if (armorMul > 1.01) combat = Math.max(combat, mechFloor) * 1.18; // 双甲流协同
+    else combat = Math.max(combat, mechFloor);
+  }
+
+  // 伤势、气血、魂力枯竭与受限折损
+  let penaltyMul = Math.max(0.25, 1 - Math.min(0.75, manualDebuff));
+  const res = (p && p.资源) || {};
+  const hp = isNum(res.投影气血) ? res.投影气血 : isNum(res.气血) ? res.气血 : 100;
+  const wounds = Array.isArray(p && p.伤势) ? p.伤势.join(' ') : '';
+  if (hp <= 0 || /濒死/u.test(wounds)) penaltyMul *= 0.25;
+  else if (hp <= 20 || /重伤|经脉寸断|本源重创/u.test(wounds)) penaltyMul *= 0.58;
+  else if (hp < 50) penaltyMul *= 0.85;
+
+  if (isNum(res.魂力) && res.魂力 <= 0) {
+    penaltyMul *= 0.24; // 魂力枯竭无法动用魂技与领域
+    details.push('魂力枯竭 ×0.24');
+  }
+  combat = Math.max(1, Math.round(combat * penaltyMul));
+
+  return {
+    常态: normal,
+    实战: combat,
+    常态文本: fmtPower(normal),
+    实战文本: fmtPower(combat),
+    折算阶数: realmLvOfPower(combat),
+    折算境界: realmTextOfPower(combat, part),
+    乘区: {
+      基准: base,
+      本源: mOrigin,
+      构筑: mBuild,
+      状态: Math.round((combat / Math.max(1, normal)) * 100) / 100,
+      明细: details.slice(0, 8),
+    },
+    超神器负荷: superBacklash,
+  };
+}
+
+/** 武魂融合技施展合算：双人（或自体双神王血脉）合并实战战力 × 融合倍率（如九彩神龙变直入百亿级） */
+function applyActiveFusions(root, part) {
+  if (!root || !root.主角) return;
+  const allPeople = { [root.主角.姓名 || '主角']: root.主角, ...(root.人物 || {}) };
+  const applyOne = (who) => {
+    if (!who || !who.战力) return;
+    for (const [fn, fu] of entriesOf(who.融合技)) {
+      if (!fu || fu.状态 !== '施展中') continue;
+      const tier = inferFusionTier(fn, fu.品级, fu.效果);
+      const fit = clampN(isNum(fu.契合度) ? fu.契合度 : 80, 0, 100);
+      const mul = (FUSION_TIER_MUL[tier] || 1.8) * (0.6 + 0.4 * (fit / 100));
+      let partnerSum = 0;
+      const partners = Array.isArray(fu.搭档) ? fu.搭档 : [];
+      for (const pn of partners) {
+        const partner = allPeople[pn];
+        if (partner && partner !== who && partner.战力) partnerSum += partner.战力.实战;
+      }
+      const fused = Math.round((who.战力.实战 + partnerSum) * mul);
+      if (fused > who.战力.实战) {
+        who.战力.实战 = fused;
+        who.战力.实战文本 = fmtPower(fused);
+        who.战力.折算阶数 = realmLvOfPower(fused);
+        who.战力.折算境界 = realmTextOfPower(fused, part);
+        who.战力.乘区.状态 = Math.round((fused / Math.max(1, who.战力.常态)) * 100) / 100;
+        who.战力.乘区.明细 = [`武魂融合技「${fn}」（${tier}·×${mul.toFixed(1)}）`, ...who.战力.乘区.明细].slice(0, 8);
+      }
+      break;
+    }
+  };
+  applyOne(root.主角);
+  for (const [, npc] of entriesOf(root.人物)) applyOne(npc);
+}
+
+// ───────── 3. 战力比值对比与 2d10 对抗骰检定引擎 ─────────
+function comparePower(heroPower, foePower) {
+  const hp = Math.max(1, Number(heroPower) || 1);
+  const fp = Math.max(1, Number(foePower) || 1);
+  const ratio = hp / fp;
+  const logR = Math.log10(ratio);
+  const deltaP = clampN(Math.round(8 * logR), -24, 24);
+  const fmtRatio = ratio >= 100 ? Math.round(ratio) + 'x' : ratio >= 10 ? ratio.toFixed(1) + 'x' : ratio.toFixed(2) + 'x';
+  let 局面;
+  if (ratio >= 30) 局面 = '绝对碾压';
+  else if (ratio >= 10) 局面 = '碾压';
+  else if (ratio >= 3.2) 局面 = '稳压';
+  else if (ratio >= 1.5) 局面 = '占优';
+  else if (ratio > 0.66) 局面 = '旗鼓相当';
+  else if (ratio > 0.31) 局面 = '略处下风';
+  else if (ratio > 0.10) 局面 = '遭敌压制';
+  else if (ratio > 0.033) 局面 = '遭敌碾压';
+  else 局面 = '绝境天堑';
+
+  const 强方 = ratio > 1.25 ? '主角' : ratio < 0.8 ? '对方' : '相当';
+  const 脱身模式 = deltaP <= -12;
+  const invText = ratio >= 1 ? `主角实战约为对方的 ${fmtRatio}` : `对方实战约为主角的 ${(1 / ratio >= 100 ? Math.round(1 / ratio) : (1 / ratio).toFixed(1))} 倍`;
+  return {
+    倍率: Math.round(ratio * 100) / 100,
+    倍率文本: fmtRatio,
+    局面,
+    强方,
+    骰点修正: deltaP,
+    脱身模式,
+    说明: `${invText}（对抗骰战力修正 ${deltaP >= 0 ? '+' + deltaP : deltaP}）`,
+  };
+}
+
+// 属性克制与极致属性压制（纯代码核查，不靠 AI 自报）
+const COUNTER_PAIRS = Object.freeze([
+  [/光明|神圣|太阳|圣光/u, /黑暗|邪恶|死灵|怨灵|深渊|鬼/u],
+  [/冰|寒|雪/u, /火|炎|炽/u],
+  [/至阳|纯阳|烈阳/u, /至阴|极阴|幽冥/u],
+  [/生命|创生/u, /死亡|寂灭|毁灭/u],
+  [/雷|雷霆|天雷/u, /邪|阴魂|死灵/u],
+]);
+
+function extractSoulAttrs(p) {
+  const normal = [], ultimate = [];
+  for (const [, w] of entriesOf(p && p.武魂)) {
+    for (const a of (w && w.属性) || []) {
+      if (!a || !a.名称) continue;
+      normal.push(a.名称);
+      if (a.极致) ultimate.push(a.名称);
+    }
+  }
+  return { normal, ultimate };
+}
+
+function calcAttrMod(hero, foe) {
+  const ha = extractSoulAttrs(hero), fa = extractSoulAttrs(foe);
+  let mod = 0;
+  const notes = [];
+  // 极致属性对同属性非极致压制 (+2 / -2)
+  for (const u of ha.ultimate) {
+    if (fa.normal.includes(u) && !fa.ultimate.includes(u)) { mod += 2; notes.push(`极致之${u}压制同属性 +2`); break; }
+  }
+  for (const u of fa.ultimate) {
+    if (ha.normal.includes(u) && !ha.ultimate.includes(u)) { mod -= 2; notes.push(`受敌极致之${u}压制 -2`); break; }
+  }
+  // 属性相克（极致克普通得 +2，普通互克不白赚除非单向高纯度）
+  for (const [rA, rB] of COUNTER_PAIRS) {
+    const hUltA = ha.ultimate.some((x) => rA.test(x)), fHasB = fa.normal.some((x) => rB.test(x)), fUltB = fa.ultimate.some((x) => rB.test(x));
+    const hUltB = ha.ultimate.some((x) => rB.test(x)), fHasA = fa.normal.some((x) => rA.test(x)), fUltA = fa.ultimate.some((x) => rA.test(x));
+    if ((hUltA && fHasB && !fUltB) || (hUltB && fHasA && !fUltA)) { mod += 2; notes.push('极致属性克制 +2'); break; }
+    if ((fUltA && ha.normal.some((x) => rB.test(x)) && !hUltB) || (fUltB && ha.normal.some((x) => rA.test(x)) && !hUltA)) { mod -= 2; notes.push('遭敌极致属性克制 -2'); break; }
+  }
+  return { mod: clampN(mod, -3, 3), notes };
+}
+
+/** 检查主角是否满足唐门四绝（观音有泪满威能前置） */
+function hasTangFourArts(hero) {
+  const arts = Object.keys((hero && hero.功法) || {}).join(' ');
+  let hit = 0;
+  for (const re of [/玄天功/u, /紫极魔瞳/u, /鬼影迷踪/u, /玄玉手|控鹤擒龙/u]) if (re.test(arts)) hit += 1;
+  return hit >= 3;
+}
+
+/** 识别主角本轮是否可用并动用了定装炮弹或绝世暗器（必须核验库存真实存在！） */
+function resolveDisposableWeapon(stat, tacticWeaponName, userText) {
+  const h = (stat && stat.主角) || {};
+  const shells = (h.装备 && h.装备.定装炮弹) || {};
+  const bag = (stat && stat.行囊) || {};
+  const query = `${tacticWeaponName || ''} ${userText || ''}`.trim();
+  if (!query) return null;
+
+  // 1. 先核对定装魂导炮弹库存
+  for (const [sn, sh] of entriesOf(shells)) {
+    if (!sh || !(sh.数量 > 0)) continue;
+    if ((tacticWeaponName && tacticWeaponName === sn) || (sn.length >= 2 && query.includes(sn))) {
+      const lv = clampN(Math.round(Number(sh.等级) || 1), 1, 12);
+      return {
+        类别: '定装炮弹', 名称: sn, 等级: lv, 峰值: SHELL_PEAK_POWER[lv] || 1000,
+        法则破防: lv >= 12, 耗空魂力: false, 库存路径: '定装炮弹', 说明: `${lv}级定装魂导炮弹单发峰值 ${fmtPower(SHELL_PEAK_POWER[lv] || 1000)}`,
+      };
+    }
+  }
+  // 2. 再核对行囊里的唐门绝世暗器/一次性重宝
+  for (const hw of HIDDEN_WEAPONS) {
+    if (!hw.匹配.test(query)) continue;
+    const bagHit = entriesOf(bag).find(([bn, it]) => it && it.数量 > 0 && hw.匹配.test(bn));
+    if (!bagHit) continue;
+    let peak = hw.峰值;
+    let canPierce = hw.法则破防;
+    if (hw.需四绝 && !hasTangFourArts(h)) {
+      peak = Math.round(peak * 0.15);
+      canPierce = false;
+    }
+    return {
+      类别: '绝世暗器', 名称: bagHit[0], 峰值: peak, 法则破防: canPierce, 耗空魂力: hw.耗空魂力,
+      库存路径: '行囊', 说明: hw.说明 + (hw.需四绝 && !canPierce ? '（未修成唐门四绝，未能触发无视防御极境）' : ''),
+    };
+  }
+  return null;
+}
+
+const TERRAIN_MOD = Object.freeze({ 主场大优: 2, 小有地利: 1, 中立: 0, 地形不利: -1, 绝地受制: -2 });
+const INIT_MOD = Object.freeze({ 偷袭得手: 2, 抢占先机: 1, 正常交锋: 0, 仓促遇袭: -2, 中伏受制: -3 });
+const FOE_STATE_MOD = Object.freeze({ 正常: 0, 轻敌大意: 2, 分心受制: 2, 死战狂暴: -1 });
+const TACTIC_META = Object.freeze({
+  常规交锋: { mod: 0, atkScale: 1, defScale: 1, label: '常规交锋' },
+  全力强攻: { mod: 1, atkScale: 1.25, defScale: 1.25, label: '全力强攻（敌我伤损放大，魂力消耗加倍）' },
+  游斗蓄势: { mod: 0, atkScale: 0.5, defScale: 0.55, poiseNext: 2, label: '游斗蓄势（本回合伤损减半，下回合蓄势 +2）' },
+  死守硬抗: { mod: 1, atkScale: 0.2, defScale: 0.45, label: '死守硬抗（放弃强攻，大幅压低自身伤损）' },
+  底牌杀器: { mod: 1, atkScale: 1.35, defScale: 1.1, label: '底牌杀器（倾力一击）' },
+  强行突围: { mod: 0, atkScale: 0, defScale: 0.7, escape: true, label: '强行突围（专掷脱离战场检定）' },
+});
+
+function roll2d10(rand = Math.random) {
+  const d1 = 1 + Math.floor(rand() * 10);
+  const d2 = 1 + Math.floor(rand() * 10);
+  const crit = d1 === 10 && d2 === 10 ? 2 : d1 === 1 && d2 === 1 ? -2 : 0;
+  return { d1, d2, sum: d1 + d2, crit, total: d1 + d2 + crit };
+}
+
+/** 真随机生成《本轮战斗裁决单》（核心函数：发给 AI 前锁定，事后由 guardBattle 逐项执法） */
+function rollBattleVerdict(stat, opts = {}) {
+  const rand = typeof opts.rand === 'function' ? opts.rand : Math.random;
+  const userText = String(opts.userText || '');
+  const part = (stat && stat.时空 && stat.时空.当前部) || '斗1';
+  const H = (stat && stat.主角) || {};
+  const B = (stat && stat.战斗) || {};
+  const heroP = (H.战力 && H.战力.实战) || calcPersonPower(H, part).实战;
+
+  // 确定主目标对手（已在 战斗.对手 中，或突发袭击命中在场/已建档 NPC）
+  let oppName = opts.targetName || null;
+  let oppObj = null;
+  let linkedNpc = null;
+  const oppEntries = entriesOf(B.对手);
+  if (B.交战中 && oppEntries.length) {
+    const picked = (B.战术 && B.战术.目标 && B.对手[B.战术.目标]) ? [B.战术.目标, B.对手[B.战术.目标]]
+      : oppEntries.slice().sort((a, b) => ((b[1].战力 && b[1].战力.实战) || 0) - ((a[1].战力 && a[1].战力.实战) || 0))[0];
+    [oppName, oppObj] = picked;
+    linkedNpc = oppObj && oppObj.档案 && stat.人物 ? stat.人物[oppObj.档案] : null;
+  } else if (opts.ambushNpc && stat && stat.人物 && stat.人物[opts.ambushNpc]) {
+    oppName = opts.ambushNpc;
+    linkedNpc = stat.人物[oppName];
+  }
+
+  // 遭遇未知野怪/未建档对手：立档拦截门（严禁首轮无档案直接秒杀，除非明确为低阶杂鱼）
+  if (!oppObj && !linkedNpc) {
+    if (!opts.encounterUnknown) return null;
+    return {
+      模式: '遭遇立档',
+      回合: 1,
+      我方名: H.姓名 || '主角',
+      敌方名: '新遭遇对手',
+      我方战力: heroP,
+      敌方战力: null,
+      倍率文本: '待建档',
+      战术: '遭遇试探',
+      我方骰: null,
+      敌方骰: null,
+      修正明细: ['新敌尚未建档：首轮仅准亮出敌方配置并写入 /战斗/对手，严禁首轮直接击杀或分出终局胜负'],
+      净胜点: 0,
+      档位: '遭遇对峙',
+      敌方扣血: [0, 12],
+      我方扣血: [0, 12],
+      允许击杀: false,
+      允许收战: false,
+      玩家越权降级: !!opts.godModding,
+      使用杀器: null,
+      拦截: [],
+    };
+  }
+
+  const foeProfile = linkedNpc || oppObj;
+  const foeP = (oppObj && oppObj.战力 && oppObj.战力.实战)
+    || (linkedNpc && linkedNpc.战力 && linkedNpc.战力.实战)
+    || calcPersonPower(foeProfile, part).实战;
+
+  // 碾压低两阶以上的蝼蚁（>= 50 倍且非神级对手）：免掷骰直接放行摧枯拉朽
+  if (heroP / Math.max(1, foeP) >= 50 && lifeTierOf(foeProfile, part) === 0) {
+    return {
+      模式: '碾压清场',
+      回合: (Number(B.回合) || 0) + 1,
+      我方名: H.姓名 || '主角',
+      敌方名: oppName,
+      我方战力: heroP,
+      敌方战力: foeP,
+      倍率文本: comparePower(heroP, foeP).倍率文本,
+      战术: '碾压出手',
+      我方骰: null,
+      敌方骰: null,
+      修正明细: [`实战战力碾压超 50 倍（${fmtPower(heroP)} vs ${fmtPower(foeP)}），免检定一合制敌`],
+      净胜点: 20,
+      档位: '摧枯拉朽',
+      敌方扣血: [50, 100],
+      我方扣血: [0, 0],
+      允许击杀: true,
+      允许收战: true,
+      玩家越权降级: false,
+      使用杀器: null,
+      拦截: [],
+    };
+  }
+
+  const tacKey = (B.战术 && TACTIC_META[B.战术.指令]) ? B.战术.指令 : (opts.forceEscape ? '强行突围' : '常规交锋');
+  const tac = TACTIC_META[tacKey];
+  const weapon = resolveDisposableWeapon(stat, B.战术 && B.战术.杀器, userText);
+  const effHeroP = weapon ? Math.max(heroP, weapon.峰值) : heroP;
+
+  const cmp = comparePower(effHeroP, foeP);
+  const mods = [];
+  let myMod = 0;
+
+  // 1. 战力对数修正 ΔP
+  mods.push(`战力比 ${cmp.倍率文本}（ΔP ${cmp.骰点修正 >= 0 ? '+' + cmp.骰点修正 : cmp.骰点修正}）`);
+  if (weapon) mods.push(`动用${weapon.类别}「${weapon.名称}」（峰值 ${fmtPower(weapon.峰值)}）`);
+
+  // 2. 脚本确定性态势：血脉压制/威压、属性/极致克制、参战人数围攻、做减求空空度、游斗蓄势、战术修正
+  const press = oppObj && oppObj.血脉压制;
+  if (press && press.方向) {
+    const pm = press.威压 ? 1 : Math.min(3, Math.max(1, press.阶差 || 1));
+    if (press.方向 === '我压彼') { myMod += pm; mods.push(`血脉${press.威压 ? '威压' : '压制'} +${pm}`); }
+    else { myMod -= pm; mods.push(`受敌血脉${press.威压 ? '威压' : '压制'} -${pm}`); }
+  }
+  const attr = calcAttrMod(H, foeProfile);
+  if (attr.mod !== 0) { myMod += attr.mod; mods.push(...attr.notes); }
+
+  const allyCnt = 1 + (Array.isArray(B.我方) ? B.我方.filter((n) => n && n !== H.姓名).length : 0);
+  const foeCnt = Math.max(1, oppEntries.length);
+  if (allyCnt > foeCnt) { const m = Math.min(3, allyCnt - foeCnt); myMod += m; mods.push(`我方${allyCnt}打${foeCnt}合击 +${m}`); }
+  else if (foeCnt > allyCnt) { const m = Math.min(3, foeCnt - allyCnt); myMod -= m; mods.push(`以${allyCnt}敌${foeCnt}受围 -${m}`); }
+
+  if (stat && stat.叙事核心 && stat.叙事核心.核心 === '做减求空' && isNum(stat.叙事核心.空度) && stat.叙事核心.空度 >= 25) {
+    const km = Math.min(3, Math.floor(stat.叙事核心.空度 / 30));
+    if (km > 0) { myMod += km; mods.push(`做减求空·澄明破绽 +${km}`); }
+  }
+  if (isNum(B.蓄势) && B.蓄势 > 0) {
+    const poise = clampN(B.蓄势, 0, 4);
+    myMod += poise;
+    mods.push(`上回合游斗蓄势 +${poise}`);
+  }
+  if (tac.mod !== 0) { myMod += tac.mod; mods.push(`${tacKey} +${tac.mod}`); }
+
+  // 3. 受控剧情态势枚举（AI 仅能选档位，绝不能填数字；先手仅第 1 回合有效）
+  const sit = B.态势 || {};
+  const roundNo = (Number(B.回合) || 0) + 1;
+  const terM = TERRAIN_MOD[sit.地利] || 0;
+  if (terM !== 0) { myMod += terM; mods.push(`地利·${sit.地利} ${terM > 0 ? '+' + terM : terM}`); }
+  if (roundNo === 1) {
+    const iniKey = opts.ambushNpc && (!sit.先手 || sit.先手 === '正常交锋') ? '抢占先机' : sit.先手;
+    const iniM = INIT_MOD[iniKey] || 0;
+    if (iniM !== 0) { myMod += iniM; mods.push(`首合先手·${iniKey} ${iniM > 0 ? '+' + iniM : iniM}`); }
+  }
+  const fsM = FOE_STATE_MOD[sit.敌方状态] || 0;
+  if (fsM !== 0) { myMod += fsM; mods.push(`敌方${sit.敌方状态} ${fsM > 0 ? '+' + fsM : fsM}`); }
+
+  const myRoll = roll2d10(rand);
+  const foeRoll = roll2d10(rand);
+
+  // 分支 A：法则破防绝世暗器（如观音有泪奇袭一级神千仞雪！）
+  if (weapon && weapon.法则破防 && cmp.骰点修正 <= -6) {
+    const spiritLv = SPIRIT_REALMS.indexOf((H.精神力 && H.精神力.境界) || '');
+    const eyeMod = (H.精神力 && H.精神力.神识 ? 4 : Math.max(0, spiritLv - 2)) + (FOE_STATE_MOD[sit.敌方状态] || 0) + (roundNo === 1 ? 2 : 0);
+    const foeGuard = lifeTierOf(foeProfile, part) >= 2 ? 6 : lifeTierOf(foeProfile, part) >= 1 ? 3 : 1;
+    const pierceNet = (myRoll.total + eyeMod) - (foeRoll.total + foeGuard);
+    mods.push(`法则破防穿透检定（精神瞳术修正 +${eyeMod} vs 敌护体警觉 +${foeGuard}）`);
+    const foeIsGod = lifeTierOf(foeProfile, part) >= 1;
+    const hit = pierceNet >= 0;
+    return {
+      模式: '法则破防',
+      回合: roundNo,
+      我方名: H.姓名 || '主角',
+      敌方名: oppName,
+      我方战力: heroP,
+      敌方战力: foeP,
+      倍率文本: cmp.倍率文本,
+      战术: `${tacKey}·${weapon.名称}`,
+      我方骰: myRoll,
+      敌方骰: foeRoll,
+      修正明细: mods,
+      净胜点: pierceNet,
+      档位: hit ? '破防重创' : '破防偏斜',
+      敌方扣血: hit ? [15, 32] : [0, 5],
+      敌方最低气血: foeIsGod ? 50 : 1, // 神躯不死性：观音有泪可洞穿重创真神，但不秒杀满血真神
+      我方扣血: hit ? [0, 20] : [15, 45],
+      允许击杀: hit && !foeIsGod,
+      允许收战: false,
+      玩家越权降级: !!opts.godModding,
+      使用杀器: weapon,
+      下轮蓄势: 0,
+      拦截: [],
+    };
+  }
+
+  // 分支 B：强行突围 或 战力悬殊超 30 倍（净差距 <= -12）锁死正面胜率 → 转为「生机/脱身检定」
+  const totalAdv = cmp.骰点修正 + myMod;
+  if (tac.escape || totalAdv <= -12) {
+    let escMod = clampN(Math.round(totalAdv * 0.25), -6, 4);
+    const activeW = activeSoul(H);
+    if (activeW && /敏攻|空间|飞行/u.test(`${activeW.系别 || ''} ${(activeW.属性 || []).map((a) => a.名称).join(' ')}`)) {
+      escMod += 2;
+      mods.push('敏攻/空间机动突围 +2');
+    }
+    if (/鬼影迷踪|瞬移|空间传送|瀚海乾坤罩|隐身/u.test(Object.keys(H.功法 || {}).join(' ') + ' ' + userText)) {
+      escMod += 2;
+      mods.push('身法秘宝掩护 +2');
+    }
+    const escNet = (myRoll.total + escMod) - foeRoll.total;
+    let tier, myLoss, canEnd;
+    if (escNet >= 2) { tier = '脱身成功'; myLoss = [0, 18]; canEnd = true; }
+    else if (escNet >= -4) { tier = '苦撑周旋'; myLoss = [12, 35]; canEnd = false; }
+    else { tier = '突围受创'; myLoss = [30, 75]; canEnd = false; }
+    if (!tac.escape) mods.push('实力悬殊超 30 倍：正面胜率锁死为 0，自动转为生机脱身检定');
+    return {
+      模式: '脱身检定',
+      回合: roundNo,
+      我方名: H.姓名 || '主角',
+      敌方名: oppName,
+      我方战力: effHeroP,
+      敌方战力: foeP,
+      倍率文本: cmp.倍率文本,
+      战术: tac.escape ? '强行突围' : '绝境周旋',
+      我方骰: myRoll,
+      敌方骰: foeRoll,
+      修正明细: mods,
+      净胜点: escNet,
+      档位: tier,
+      敌方扣血: [0, 3], // 悬殊局/逃跑局严禁反伤秒杀强敌
+      我方扣血: myLoss,
+      允许击杀: false,
+      允许收战: canEnd,
+      玩家越权降级: !!opts.godModding,
+      使用杀器: weapon,
+      下轮蓄势: 0,
+      拦截: [],
+    };
+  }
+
+  // 分支 C：常规 2d10 正面对抗裁决（受战力倍率差封顶：落后 5 倍以上就算双 10 也最多打到占优/平手，绝不越十倍秒人）
+  let net = (myRoll.total + totalAdv) - foeRoll.total;
+  if (cmp.骰点修正 <= -6) net = Math.min(net, 3);  // 差 5.6 倍以上最多均势周旋，禁止摧枯拉朽秒强敌
+  else if (cmp.骰点修正 <= -4) net = Math.min(net, 8); // 差 3.2 倍以上最多占优破防，须多回合磨血或动用杀器
+
+  let tier, foeLoss, myLoss, allowKill = false, allowEnd = false;
+  if (net >= 9) {
+    tier = '摧枯拉朽'; foeLoss = [35, 100]; myLoss = [0, 5]; allowKill = true; allowEnd = true;
+  } else if (net >= 4) {
+    tier = '占优破防'; foeLoss = [15, 35]; myLoss = [0, 10];
+  } else if (net >= -3) {
+    tier = '均势互换'; foeLoss = [5, 18]; myLoss = [5, 18];
+  } else if (net >= -8) {
+    tier = '受挫挂彩'; foeLoss = [0, 10]; myLoss = [15, 35];
+  } else {
+    tier = '溃败重创'; foeLoss = [0, 5]; myLoss = [35, 85]; allowEnd = true; // 可重伤昏迷/被俘/败退收战
+  }
+
+  const scaleRange = ([lo, hi], k) => [Math.round(lo * k), Math.min(100, Math.round(hi * k))];
+  foeLoss = scaleRange(foeLoss, tac.atkScale);
+  myLoss = scaleRange(myLoss, tac.defScale);
+
+  // 若敌方当前剩余气血扣完已 <= 0，占优破防也允许终结战斗
+  const curFoeHp = isNum(foeProfile && foeProfile.资源 && foeProfile.资源.气血) ? foeProfile.资源.气血 : 100;
+  if (curFoeHp - foeLoss[1] <= 0 && net >= 4) {
+    allowKill = lifeTierOf(foeProfile, part) <= lifeTierOf(H, part) || effHeroP >= foeP * 0.8;
+    allowEnd = true;
+  }
+
+  return {
+    模式: '正面对抗',
+    回合: roundNo,
+    我方名: H.姓名 || '主角',
+    敌方名: oppName,
+    我方战力: effHeroP,
+    敌方战力: foeP,
+    倍率文本: cmp.倍率文本,
+    战术: tacKey,
+    我方骰: myRoll,
+    敌方骰: foeRoll,
+    修正明细: mods,
+    净胜点: net,
+    档位: tier,
+    敌方扣血: foeLoss,
+    我方扣血: myLoss,
+    允许击杀: allowKill,
+    允许收战: allowEnd,
+    玩家越权降级: !!opts.godModding,
+    使用杀器: weapon,
+    下轮蓄势: tac.poiseNext ? clampN((Number(B.蓄势) || 0) + tac.poiseNext, 0, 4) : 0,
+    拦截: [],
+  };
+}
+
+/** 构造注入发前系统提示词的《本轮战斗裁决单》硬指令文本 */
+function formatVerdictPrompt(v) {
+  if (!v) return '';
+  if (v.模式 === '遭遇立档') {
+    return [
+      '<本轮战斗裁决单>',
+      '【脚本硬性拦截 · 新敌遭遇立档门】',
+      '- 检测到本轮触发了与未建档目标的冲突。由于敌方修为与配置尚未写入变量，本轮严禁直接分出胜负、严禁秒杀、严禁直接吸收魂环或魂骨！',
+      '- 本轮必须执行：① 在正文亮出对手的魂环/年限/身份，双方仅做初次试探对峙（双方气血扣除均不得超过 12%）；② 在 JSONPatch 中将对手建入 /战斗/对手/<名称> 并将 /战斗/交战中 设为 true；③ 下一轮起由脚本真随机对抗骰正式裁决胜负。',
+      '- 动笔写 <content> 前，必须先输出 <战斗审查> 复述本条限制。违反此令的扣血、击杀与收战将被脚本强行回滚！',
+      '</本轮战斗裁决单>',
+    ].join('\n');
+  }
+  const diceLine = v.我方骰 && v.敌方骰
+    ? `我方 2d10 [${v.我方骰.d1}+${v.我方骰.d2}${v.我方骰.crit ? (v.我方骰.crit > 0 ? ' 双十大运+2' : ' 双一失手-2') : ''}] vs 敌方 2d10 [${v.敌方骰.d1}+${v.敌方骰.d2}${v.敌方骰.crit ? (v.敌方骰.crit > 0 ? ' +2' : ' -2') : ''}]｜净胜点 ${v.净胜点 >= 0 ? '+' + v.净胜点 : v.净胜点}`
+    : '战力悬殊免检定';
+  const lines = [
+    '<本轮战斗裁决单>',
+    `【脚本真随机已锁定 · 第 ${v.回合} 回合 · ${v.模式}】`,
+    `- 对阵：${v.我方名}（实战战力 ${fmtPower(v.我方战力)}） vs ${v.敌方名}（实战战力 ${fmtPower(v.敌方战力)}，战力比 ${v.倍率文本}）｜战术：${v.战术}`,
+    `- 掷骰：${diceLine}`,
+    `- 修正：${(v.修正明细 || []).join('；')}`,
+    `- 最终裁决档位：【${v.档位}】`,
+    `- 气血变动硬锁：本轮敌方气血必须扣减 ${v.敌方扣血[0]}%～${v.敌方扣血[1]}%${v.敌方最低气血 ? `（神躯保底不低于 ${v.敌方最低气血}%）` : ''}；我方气血必须扣减 ${v.我方扣血[0]}%～${v.我方扣血[1]}%。`,
+    `- 生死与收战红线：允许击杀敌方＝${v.允许击杀 ? '是（气血归零时可击杀）' : '【绝对禁止！严禁写死、抹杀、打爆或归档敌方】'}；允许结束战斗＝${v.允许收战 ? '是（满足败退/脱身/击溃时可收战）' : '【禁止收战！/战斗/交战中 必须保持 true】'}。`,
+  ];
+  if (v.玩家越权降级) {
+    lines.push('- 【越权宣告降级】：玩家本轮输入中的必中/秒杀/无伤描述一律视为角色主观出招企图，实际交手结果必须 100% 服从本裁决单【' + v.档位 + '】！');
+  }
+  if (v.使用杀器 && v.使用杀器.耗空魂力) {
+    lines.push(`- 【杀器代价】：「${v.使用杀器.名称}」激发后耗尽全身魂力，本轮主角魂力必须归 0 进入魂力枯竭，且库存减 1！`);
+  }
+  lines.push('- 动笔铁律：必须在 <content> 之前先写一段 <战斗审查>（复述本轮裁决档位、双方允许的剩余气血区间、不越界承诺），随后 <content> 正文描写与 <UpdateVariable> 变量修改必须与裁决单严丝合缝，严禁临阵顿悟口胡翻盘！越界数据将被 guardBattle 脚本强制回滚！');
+  lines.push('</本轮战斗裁决单>');
+  return lines.join('\n');
+}
+
+// ───────── 4. 第 3 道铁闸：guardBattle 事后变量硬回滚 ─────────
+function guardBattle(prev, next, verdict) {
+  if (!next || !isObj(next.主角) || !isObj(next.战斗)) return null;
+  const log = [];
+  const H = next.主角;
+  const prevH = (prev && prev.主角) || {};
+  const B = next.战斗;
+  const prevB = (prev && prev.战斗) || {};
+  const part = (next.时空 && next.时空.当前部) || '斗1';
+  const hpField = (next.时空 && next.时空.时层 === '虚拟世界') ? '投影气血' : '气血';
+
+  // 若无发前裁决单但本轮在战斗中，仍做基础防假账（禁无事由战中狂飙大境界、禁超神器漏扣负荷）
+  if (!verdict) {
+    B.裁决 = null;
+    return null;
+  }
+
+  const copy = (x) => JSON.parse(JSON.stringify(x));
+  const getHp = (p) => {
+    const r = (p && p.资源) || {};
+    return isNum(r[hpField]) ? r[hpField] : isNum(r.气血) ? r.气血 : 100;
+  };
+  const setHp = (p, val) => {
+    if (!p || !isObj(p.资源)) return;
+    const v = clampN(Math.round(val), 0, 100);
+    if (hpField === '投影气血' && p.资源.投影气血 != null) p.资源.投影气血 = v;
+    else p.资源.气血 = v;
+  };
+
+  // 1. 遭遇立档门执法：禁止首轮不立档就直接写死或收战
+  if (verdict.模式 === '遭遇立档') {
+    if (prev && isObj(prev.人物)) {
+      for (const [nm, oldNpc] of entriesOf(prev.人物)) {
+        if (!(nm in (next.人物 || {}))) {
+          next.人物[nm] = copy(oldNpc);
+          if (next.人物归档 && nm in next.人物归档) delete next.人物归档[nm];
+          log.push(`遭遇首轮禁止击杀：已还原人物「${nm}」`);
+        }
+      }
+    }
+    for (const [on, o] of entriesOf(B.对手)) {
+      if (getHp(o) < 88) { setHp(o, 90); log.push(`遭遇首轮试探上限：已将「${on}」气血回调至 90`); }
+    }
+    const recorded = copy(verdict);
+    recorded.拦截 = log.slice();
+    B.裁决 = recorded;
+    B.回合 = Math.max(1, Number(B.回合) || 1);
+    B.战术 = null;
+    return log.length ? log : null;
+  }
+
+  // 2. 禁止非法击杀/删除人物归档
+  const oppName = verdict.敌方名;
+  if (!verdict.允许击杀 && prev && isObj(prev.人物)) {
+    for (const [nm, oldNpc] of entriesOf(prev.人物)) {
+      const isTarget = nm === oppName || (prevB.对手 && Object.values(prevB.对手).some((o) => o && o.档案 === nm));
+      if (isTarget && !(nm in (next.人物 || {}))) {
+        next.人物[nm] = copy(oldNpc);
+        if (next.人物归档 && nm in next.人物归档) delete next.人物归档[nm];
+        log.push(`裁决不允许击杀：已拦截并还原被越权抹杀的「${nm}」`);
+      }
+    }
+  }
+
+  // 3. 禁止未经许可擅自关闭 交战中
+  if (!verdict.允许收战 && prevB.交战中 && !B.交战中) {
+    B.交战中 = true;
+    if (!Object.keys(B.对手 || {}).length && isObj(prevB.对手)) B.对手 = copy(prevB.对手);
+    log.push(`本轮裁决【${verdict.档位}】未达终局或脱身条件：已拦截擅自收战，恢复交战中`);
+  }
+
+  // 4. 双方气血变动硬区间钳制
+  const prevHeroHp = getHp(prevH);
+  const wantHeroMin = Math.max(0, prevHeroHp - verdict.我方扣血[1]);
+  const wantHeroMax = Math.max(0, prevHeroHp - verdict.我方扣血[0]);
+  // 非气运死劫下主角濒死保底锁 1，避免单次烂骰坏档
+  const doomDead = !!(H.气运 && H.气运.结局 && H.气运.结局.已终结);
+  const heroFloor = doomDead ? 0 : Math.max(1, wantHeroMin);
+  const curHeroHp = getHp(H);
+  if (curHeroHp < heroFloor || curHeroHp > Math.max(heroFloor, wantHeroMax)) {
+    const fixed = clampN(curHeroHp, heroFloor, Math.max(heroFloor, wantHeroMax));
+    setHp(H, fixed);
+    log.push(`主角气血越出裁决区间［${heroFloor}～${Math.max(heroFloor, wantHeroMax)}］：已从 ${curHeroHp} 修正为 ${fixed}`);
+  }
+  if (verdict.档位 === '溃败重创' && Array.isArray(H.伤势) && !H.伤势.some((s) => /重伤|重创|濒死/u.test(s))) {
+    H.伤势.push('交战溃败重伤');
+  }
+
+  // 敌方气血钳制（同步对手表与关联 NPC 档案）
+  const prevOpp = (prevB.对手 && prevB.对手[oppName]) || (prev && prev.人物 && prev.人物[oppName]) || null;
+  const curOpp = (B.对手 && B.对手[oppName]) || null;
+  const curLinked = (curOpp && curOpp.档案 && next.人物 && next.人物[curOpp.档案]) || (next.人物 && next.人物[oppName]) || null;
+  if (curOpp || curLinked) {
+    const prevFoeHp = prevOpp ? getHp(prevOpp) : 100;
+    const minByRule = verdict.允许击杀 ? 0 : Math.max(1, verdict.敌方最低气血 || 1);
+    const foeMin = Math.max(minByRule, prevFoeHp - verdict.敌方扣血[1]);
+    const foeMax = Math.max(foeMin, prevFoeHp - verdict.敌方扣血[0]);
+    const rawFoeHp = curOpp ? getHp(curOpp) : getHp(curLinked);
+    if (rawFoeHp < foeMin || rawFoeHp > foeMax) {
+      const fixedFoe = clampN(rawFoeHp, foeMin, foeMax);
+      if (curOpp) setHp(curOpp, fixedFoe);
+      if (curLinked) setHp(curLinked, fixedFoe);
+      log.push(`敌方「${oppName}」气血越出裁决区间［${foeMin}～${foeMax}］：已从 ${rawFoeHp} 修正为 ${fixedFoe}`);
+    }
+  }
+
+  // 5. 一次性杀器库存核销与耗空魂力代价、凡人超神器反噬
+  const wp = verdict.使用杀器;
+  if (wp) {
+    if (wp.库存路径 === '定装炮弹') {
+      const prevCnt = (prevH.装备 && prevH.装备.定装炮弹 && prevH.装备.定装炮弹[wp.名称] && prevH.装备.定装炮弹[wp.名称].数量) || 0;
+      const curSh = H.装备 && H.装备.定装炮弹 && H.装备.定装炮弹[wp.名称];
+      if (curSh && curSh.数量 >= prevCnt && prevCnt > 0) {
+        curSh.数量 = prevCnt - 1;
+        if (curSh.数量 <= 0) delete H.装备.定装炮弹[wp.名称];
+        log.push(`自动核销本轮动用的定装炮弹「${wp.名称}」×1`);
+      }
+    } else if (wp.库存路径 === '行囊') {
+      const prevCnt = (prev && prev.行囊 && prev.行囊[wp.名称] && prev.行囊[wp.名称].数量) || 0;
+      const curIt = next.行囊 && next.行囊[wp.名称];
+      if (curIt && curIt.数量 >= prevCnt && prevCnt > 0) {
+        curIt.数量 = prevCnt - 1;
+        if (curIt.数量 <= 0) delete next.行囊[wp.名称];
+        log.push(`自动核销本轮动用的暗器「${wp.名称}」×1`);
+      }
+    }
+    if (wp.耗空魂力 && H.资源 && H.资源.魂力 > 0) {
+      H.资源.魂力 = 0;
+      log.push(`「${wp.名称}」耗尽全身魂力：主角魂力已归零（魂力枯竭）`);
+    }
+  }
+  const back = H.战力 && H.战力.超神器负荷;
+  if (back && B.交战中) {
+    const afterBack = Math.max(1, getHp(H) - back.每轮扣气血);
+    if (getHp(H) > afterBack && curHeroHp >= prevHeroHp) {
+      setHp(H, afterBack);
+      log.push(`${back.说明}（气血 -${back.每轮扣气血}）`);
+    }
+  }
+
+  // 6. 更新回合、蓄势与脱身成功自动收战，盖上不可伪造的脚本裁决章
+  if (verdict.档位 === '脱身成功') {
+    B.交战中 = false;
+    B.对手 = {};
+    B.回合 = 0;
+    B.蓄势 = 0;
+  } else if (B.交战中) {
+    B.回合 = verdict.回合;
+    B.蓄势 = verdict.下轮蓄势 || 0;
+  } else {
+    B.回合 = 0;
+    B.蓄势 = 0;
+  }
+  B.战术 = null;
+  const stamped = copy(verdict);
+  stamped.拦截 = log.slice();
+  B.裁决 = stamped;
+  if (log.length && typeof sbcNote === 'function') {
+    for (const item of log) sbcNote(`【战斗裁决把关】${item}，下一轮正文须按修正后的真实状态承接。`);
+  }
+  return log.length ? log : null;
+}
+
+/** 第 4 道铁闸辅助：检测 <content> 正文是否出现严重违背本轮裁决单的口胡字眼 */
+function detectProseBattleViolation(proseText, verdict) {
+  if (!verdict || !proseText) return [];
+  const text = String(proseText);
+  const issues = [];
+  if (!verdict.允许击杀 && verdict.敌方名) {
+    const esc = verdict.敌方名.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const killRe = new RegExp(`(?:${esc}[^。！？\\n]{0,18}(?:当场毙命|生机断绝|魂飞魄散|灰飞烟灭|轰杀成渣|尸骨无存|倒地气绝|陨落身死|彻底断气))|(?:(?:斩杀|击毙|轰杀|抹杀)了?[^。！？\\n]{0,8}${esc})`, 'u');
+    if (killRe.test(text)) issues.push(`正文疑似写死「${verdict.敌方名}」（本轮裁决【${verdict.档位}】禁止击杀）`);
+  }
+  if (verdict.模式 === '遭遇立档' && /成功吸收了?.*魂环|魂环缓缓升起并融/u.test(text)) {
+    issues.push('遭遇立档首轮疑似直接越过战斗吸收魂环');
+  }
+  if ((verdict.档位 === '受挫挂彩' || verdict.档位 === '溃败重创') && /毫发无伤地?击溃|一招秒杀|摧枯拉朽般击败/u.test(text)) {
+    issues.push(`本轮裁决为【${verdict.档位}】，正文却出现单方面碾压获胜描写`);
+  }
+  return issues;
 }
 
 // 斗罗魂环色板：魂环颜色（变量里的 魂环颜色）→ 实际画出来的颜色。ZOD、状态栏、正文、小手机共用这一份。
@@ -1134,7 +2338,7 @@ function attrList(p, onlyPeak) {
   for (const [, w] of entriesOf(p && p.武魂)) for (const a of (w && w.属性) || []) if (a && a.名称 && (!onlyPeak || a.极致)) out.push(a.名称);
   return out;
 }
-// 被压方的数值限制：每档 5 级、最多 15；抵消各减一档；修为高出 10–19 减半，20 以上或大层次更高只剩威慑；形似再减半
+// 被压方的实战战力折损百分比：每档压 10%（上限 30%）；抵消各减一档；修为阶差 ≥10 减半，≥20 或大层次更高只剩威慑；形似再减半
 function pressureLimit(rel, strong, weak) {
   if (!rel || rel.威压 || !rel.阶差) return { 限制: 0, 抵消: [] };
   const off = [];
@@ -1143,22 +2347,31 @@ function pressureLimit(rel, strong, weak) {
   if (realmNo(weak.境界) >= 0 && realmNo(weak.境界) > realmNo(strong.境界)) off.push('精神力境界更高');
   const d = rel.阶差 - off.length;
   if (d <= 0) return { 限制: 0, 抵消: off };
-  const gap = (weak.常态 || 0) - (strong.常态 || 0);
+  const gap = (weak.阶数 || 0) - (strong.阶数 || 0);
   if (gap >= 20 || weak.大层次 > strong.大层次) return { 限制: 0, 抵消: [...off, '修为高出太多，只剩威慑'] };
-  let lim = Math.min(15, 5 * d);
+  let lim = Math.min(30, 10 * d);
   if (gap >= 10) lim = Math.floor(lim / 2);
   if (rel.形似) lim = Math.floor(lim / 2);
   return { 限制: lim, 抵消: off };
 }
-function pressSide(p, normal, part, seat) {
+function pressSide(p, refLv, part, seat) {
   const god = !!seat;
   return {
-    常态: isNum(normal) ? normal : 0, 神位: god, 大层次: bigTier(isNum(normal) ? normal : 0, part, god),
+    阶数: isNum(refLv) ? refLv : 0, 神位: god, 大层次: lifeTierOf(p || { 神途: god ? { 神位: { 神阶: '三级神' } } : {} }, part),
     境界: (p && p.精神力 && p.精神力.境界) || null, 属性: attrList(p, false), 极致: attrList(p, true),
   };
 }
-/** 写 NPC 的 血脉关系、对手的 血脉压制、主角自动的「血脉压制」与越级条件「血脉威压」（§2.3）。
- *  info：finishBattle 给的 { 对手名: { 常态, 神位 } }。返回 true 表示主角或对手的当前等效等级变了（要重算档差）。 */
+function applySuppressionToPower(pw, pct, part) {
+  if (!pw || !pct) return;
+  const k = Math.max(0.5, 1 - pct / 100);
+  pw.实战 = Math.max(1, Math.round(pw.实战 * k));
+  pw.实战文本 = fmtPower(pw.实战);
+  pw.折算阶数 = realmLvOfPower(pw.实战);
+  pw.折算境界 = realmTextOfPower(pw.实战, part);
+  if (pw.乘区) pw.乘区.状态 = Math.round((pw.实战 / Math.max(1, pw.常态)) * 100) / 100;
+}
+/** 写 NPC 的 血脉关系、对手的 血脉压制、主角自动的「血脉压制」（§2.3；跨系威压计入 2d10 交锋态势，不再写已废除的越级条件）。
+ *  info：finishBattle 给的 { 对手名: { 常态阶数, 神位 } }。返回 true 表示主角或对手的实战战力因血脉压制发生了改变。 */
 function applyBloodRelations(r, part, info) {
   const hero = r.主角;
   for (const [, p] of entriesOf(r.人物)) {
@@ -1166,7 +2379,8 @@ function applyBloodRelations(r, part, info) {
     p.血脉关系 = rel ? { 方向: rel.强 === 'a' ? '上位' : rel.强 === 'b' ? '下位' : '同位', 血系: rel.血系, 阶差: rel.阶差 } : null;
   }
   const b = r.战斗;
-  let changed = false, heroLim = 0, heroSrc = '', myAura = false;
+  let changed = false, heroLim = 0, heroSrc = '';
+  const heroRefLv = realmLvOfPower(hero.战力 ? hero.战力.常态 : 10);
   for (const [n, o] of entriesOf(b.对手)) {
     o.血脉压制 = null;
     if (!b.交战中) continue;
@@ -1174,24 +2388,23 @@ function applyBloodRelations(r, part, info) {
     const foe = { 血脉: Object.keys(o.血脉 || {}).length ? o.血脉 : (linked && linked.血脉) || {}, 武魂: (linked && linked.武魂) || {}, 精神力: linked && linked.精神力 };
     const rel = bloodRelation(hero, foe);
     if (!rel || !rel.强) continue;
-    const meta = (info && info[n]) || { 常态: o.等效等级 && o.等效等级.当前, 神位: !!o.神位 };
-    const hs = pressSide(hero, hero.等效等级.常态, part, isTrueGod(hero)), fs = pressSide(foe, meta.常态, part, meta.神位);
+    const meta = (info && info[n]) || { 常态阶数: o.战力 ? realmLvOfPower(o.战力.常态) : 10, 神位: !!o.神位 };
+    const hs = pressSide(hero, heroRefLv, part, isTrueGod(hero)), fs = pressSide(foe, meta.常态阶数, part, meta.神位);
     const mine = rel.强 === 'a';
     const { 限制, 抵消 } = pressureLimit(rel, mine ? hs : fs, mine ? fs : hs);
     o.血脉压制 = { 方向: mine ? '我压彼' : '彼压我', 血系: rel.血系, 阶差: rel.阶差, 限制, 威压: rel.威压, 抵消 };
-    if (mine && 限制 && o.等效等级) { o.等效等级.当前 = Math.max(0, o.等效等级.当前 - 限制); changed = true; }
-    if (!mine && 限制 > heroLim) { heroLim = 限制; heroSrc = `${n}的${rel.血系}血脉（高${cnSmall(rel.阶差)}档）${rel.形似 ? '，形似武魂只压武魂魂技' : ''}`; }
-    if (mine && rel.威压) myAura = true;
+    if (mine && 限制 && o.战力) {
+      applySuppressionToPower(o.战力, 限制, part);
+      changed = true;
+    }
+    if (!mine && 限制 > heroLim) { heroLim = 限制; heroSrc = `${n}的${rel.血系}血脉（高${cnSmall(rel.阶差)}档，实战战力 -${限制}%）${rel.形似 ? '，形似武魂只压武魂魂技' : ''}`; }
   }
   if (heroLim) {
     for (const k of Object.keys(hero.生效状态)) if (k !== '血脉压制' && /血脉压制/u.test(k) && !hero.生效状态[k].自动) delete hero.生效状态[k];
-    hero.生效状态.血脉压制 = { 类型: '限制', 数值: heroLim, 剩余: '交战中', 来源: heroSrc, 自动: true };
-    hero.等效等级.当前 = currentLevel(hero.等效等级.常态, hero.生效状态);
+    hero.生效状态.血脉压制 = { 类型: '限制', 档位: '小幅受制', 数值: heroLim, 剩余: '交战中', 来源: heroSrc, 自动: true };
+    applySuppressionToPower(hero.战力, heroLim, part);
     changed = true;
   }
-  const used = Array.isArray(b.已用越级条件) ? b.已用越级条件 : [];
-  if (myAura && !used.includes('血脉威压')) b.已用越级条件 = [...used, '血脉威压'];
-  if (!myAura && used.includes('血脉威压')) b.已用越级条件 = used.filter((x) => x !== '血脉威压');
   return changed;
 }
 
@@ -1246,8 +2459,8 @@ function sectFlow(s, stipend) {
 }
 function sectPower(s, hero, flow, cp) {
   const lv = [];
-  if (hero && hero.等效等级 && isNum(hero.等效等级.常态)) lv.push(hero.等效等级.常态);
-  for (const m of Object.values(s.门人 || {})) if (m && m.状态 !== '陨落' && m.状态 !== '叛出' && isNum(m.等效等级)) lv.push(m.等效等级);
+  if (hero && hero.战力 && isNum(hero.战力.常态)) lv.push(Math.round(realmLvOfPower(hero.战力.常态)));
+  for (const m of Object.values(s.门人 || {})) if (m && m.状态 !== '陨落' && m.状态 !== '叛出' && isNum(m.战力)) lv.push(Math.round(realmLvOfPower(m.战力)));
   lv.sort((a, b) => b - a);
   let 武力 = lv.slice(0, 3).reduce((a, x) => a + x + Math.max(0, x - 100) * 2, 0);
   let facs = 0;
@@ -1265,12 +2478,20 @@ function sectPower(s, hero, flow, cp) {
   武力 = Math.round(武力);
   return { 武力, 财力, 传承, 设施, 总分: Math.round(武力 + 财力 + 传承 + 设施 + Math.floor((s.底蕴 || 0) / 10) + (s.声势 || 0)) };
 }
-function memberLevel(m, people) {
+function memberPower(m, people) {
   const p = m.档案 && people && people[m.档案];
-  if (p && p.等效等级 && isNum(p.等效等级.当前)) return p.等效等级.当前;
-  if (isNum(m.魂力等级)) return m.魂力等级;
-  if (isNum(m.修为年限)) return beastLevel(m.修为年限, false);
-  return null;
+  if (p && p.战力 && isNum(p.战力.实战)) return p.战力.实战;
+  let base = null;
+  if (isNum(m.魂力等级)) base = basePowerAtLv(m.魂力等级);
+  else if (isNum(m.修为年限)) base = beastBasePower(m.修为年限, false);
+  if (base == null) return null;
+  let mul = 1;
+  if (m.血脉 && m.血脉.名称) {
+    const bl = bloodLine(m.血脉.名称);
+    const tier = bl ? bloodTier(bl.员.源位, m.血脉.浓度 || 60) : '灵血';
+    mul += (BLOOD_TIER_GAIN[tier] || 0.08) * 0.7;
+  }
+  return Math.max(5, Math.round(base * mul));
 }
 // 编年超过 30 条：最早 10 条压成一条概要；祖谱超过 30 条：最早的非主角先祖并成一条
 function compressAnnals(list) {
@@ -1343,7 +2564,7 @@ function finishSect(s, r, part, today) {
     w.完工 = k != null ? fmtDate(addDays(k, w.工期)) : null;
     w.进度 = k != null && isNum(today) ? Math.round(clampN((dayNo(today) - dayNo(k)) / Math.max(1, w.工期), 0, 1) * 100) / 100 : 0;
   }
-  for (const m of Object.values(s.门人)) m.等效等级 = memberLevel(m, r && r.人物);
+  for (const m of Object.values(s.门人)) m.战力 = memberPower(m, r && r.人物);
   s.公库.钱 = normVault(s.公库.钱, cp);
   const far = part === '神界' || part === '英雄';
   const flow0 = sectFlow(s, 0);
@@ -2410,6 +3631,14 @@ const ALIAS = Object.freeze({
   真身: { 无: '未拥有', 没有: '未拥有', 已拥有: '可用', 拥有: '可用', 展开: '展开中', 使用中: '展开中' },
   领域状态: { 收: '收起', 未展开: '收起', 展开: '展开中', 开启: '展开中' },
   层次: { 神: '神级', 神级领域: '神级' },
+  神器品级: { 半神: '半神器', 伪神器: '半神器', 雏形: '半神器', 普通神器: '神器', 超神: '超神器', 至高神器: '超神器' },
+  融合品级: { 一般: '普通', 顶尖: '顶级', 神: '神级', 超神: '超神级', 神王级: '超神级' },
+  融合状态: { 收: '收起', 未施展: '收起', 未开启: '收起', 展开: '施展中', 展开中: '施展中', 开启: '施展中', 融合中: '施展中' },
+  状态档位: { 小优: '小幅增幅', 小增: '小幅增幅', 辅助: '辅助增幅', 爆发: '秘法爆发', 秘法: '秘法爆发', 炸环: '炸环死战', 小限: '小幅受制', 重伤: '重创受制', 重创: '重创受制', 封印: '法则封禁', 封禁: '法则封禁' },
+  地利: { 主场: '主场大优', 大优: '主场大优', 小优: '小有地利', 有利: '小有地利', 无: '中立', 普通: '中立', 平地: '中立', 不利: '地形不利', 劣势: '地形不利', 绝地: '绝地受制', 险地: '绝地受制' },
+  先手: { 偷袭: '偷袭得手', 奇袭: '偷袭得手', 抢攻: '抢占先机', 先机: '抢占先机', 正常: '正常交锋', 正面: '正常交锋', 无: '正常交锋', 被偷袭: '仓促遇袭', 遇袭: '仓促遇袭', 中伏: '中伏受制', 围伏: '中伏受制' },
+  敌方状态: { 完好: '正常', 平常: '正常', 轻敌: '轻敌大意', 大意: '轻敌大意', 松懈: '轻敌大意', 分心: '分心受制', 受制: '分心受制', 牵制: '分心受制', 狂暴: '死战狂暴', 拼命: '死战狂暴' },
+  战术指令: { 常规: '常规交锋', 普通: '常规交锋', 强攻: '全力强攻', 猛攻: '全力强攻', 游斗: '游斗蓄势', 周旋: '游斗蓄势', 蓄势: '游斗蓄势', 死守: '死守硬抗', 防守: '死守硬抗', 底牌: '底牌杀器', 杀器: '底牌杀器', 突围: '强行突围', 撤退: '强行突围', 逃跑: '强行突围' },
   效果类型: { 增益: '加成', 提升: '加成', 增幅: '加成', 减益: '限制', 削弱: '限制', 压制: '限制', 下限: '保底', 封顶: '上限', 封印: '上限' },
   设定依据: { 原作: '原文', 推测: '推定', 推断: '推定', 自定: '本卡规则', 原创: '本卡规则' },
   斗铠状态: { 穿戴: '穿戴中', 穿着: '穿戴中', 着甲: '穿戴中', 收: '收起', 未穿戴: '收起' },
@@ -2736,9 +3965,21 @@ function buildSchema(z) {
   const Craft = ON({
     招名: S(), 构思: S(), 依托: SN(), 起意: S(), 状态: E(['构思中', '成功', '残缺', '失败'], '构思中', ALIAS.创招状态), 结果: S(),
   }, (v) => (typeof v === 'string' && v.trim() ? { 招名: v.trim() } : null));
-  const Fusion = O({ 搭档: SA(/[、，,]/u), 契合度: NN(0, 100, true), 效果: S() });
+  const Fusion = pre((v) => {
+    if (!isObj(v)) return v;
+    const out = { ...v };
+    out.品级 = inferFusionTier(out.名称 || '', aliasOf(ALIAS.融合品级, out.品级 || ''), out.效果);
+    return out;
+  }, O({
+    搭档: SA(/[、，,]/u), 契合度: NN(0, 100, true),
+    品级: E(['普通', '顶级', '神级', '超神级'], '普通', ALIAS.融合品级),
+    状态: E(['收起', '施展中'], '收起', ALIAS.融合状态),
+    效果: S(),
+  }));
   const Effect = O({
-    类型: E(['加成', '限制', '保底', '上限'], '加成', ALIAS.效果类型), 数值: N(0, -500, 500), 剩余: S(), 来源: S(), 自动: B().optional(),
+    类型: E(['加成', '限制', '保底', '上限'], '加成', ALIAS.效果类型),
+    档位: EN(['小幅增幅', '辅助增幅', '秘法爆发', '炸环死战', '小幅受制', '重创受制', '法则封禁'], ALIAS.状态档位),
+    数值: N(0, -100, 100), 剩余: S(), 来源: S(), 自动: B().optional(),
   });
   const Armor = ON({
     名称: S(), 字数: N(1, 1, 6, true), 形态: S('完整'), 契合度: NN(0, 100, true), 领域: SN(),
@@ -2767,10 +4008,17 @@ function buildSchema(z) {
     神名: S(), 总考数: N(9, 1, 99, true), 亲和度: N(0, 0, 100), 失败后果: S(),
     考核: A(O({ 序: N(1, 1, 99, true), 内容: S(), 时限: SN(), 状态: E(['未开始', '进行中', '已通过', '已失败'], '未开始'), 奖励: SN() }), { single: (v) => '内容' in v }),
   });
-  const Artifact = O({
+  const Artifact = pre((v) => {
+    if (!isObj(v)) return v;
+    const out = { ...v };
+    out.品级 = inferArtifactTier(out.名称 || '', aliasOf(ALIAS.神器品级, out.品级 || ''), out.说明);
+    return out;
+  }, O({
+    品级: E(['半神器', '神器', '超神器'], '神器', ALIAS.神器品级),
+    装备中: B(true),
     亲和度: N(0, 0, 100), 说明: S(),
     考核: ON({ 名称: S('神器亲和考核'), 总数: N(1, 1, 99, true), 已过: N(0, 0, 99, true), 当前: S(), 奖励: S() }),
-  });
+  }));
   const Path = O({ 神位: Seat, 野神: B(), 神考: Trial, 神器: R(Artifact) });
 
   // ── 气运（只有主角有；设计决定 §24.3、气运金手指/变量契约.md §1）：字数上限是硬的，超出截掉 ──
@@ -2828,7 +4076,7 @@ function buildSchema(z) {
     辈分: N(1, -999, 9999, true), 出身: E(['血亲', '外姓', '兽族'], '外姓', ALIAS.门人出身), 性别: E(['男', '女', '其他'], '男', ALIAS.性别), 年龄: NN(0, 1e7, true),
     父: SN(), 母: SN(), 师: SN(), 职位: Cut(10), 武魂: Cut(24), 魂力等级: NN(0, 300, true), 修为年限: NN(0, 1e8, true),
     血脉: ON({ 名称: S(), 浓度: N(0, 0, 100, true), 层: NN(0, 99, true) }),
-    状态: E(['在世', '闭关', '外出', '陨落', '叛出'], '在世', ALIAS.门人状态), 档案: SN(), 等效等级: DV(), 备注: Cut(40),
+    状态: E(['在世', '闭关', '外出', '陨落', '叛出'], '在世', ALIAS.门人状态), 档案: SN(), 战力: DV(), 备注: Cut(40),
   }, { 魂力: '魂力等级', 等级: '魂力等级', 修为: '修为年限' });
   const Sect = ON({
     名称: Cut(12), 组织形式: E(SECT_FORMS, '宗门', ALIAS.组织形式), 来源: E(SECT_ORIGINS, '正文立宗', ALIAS.宗门来源), 原作宗门: SN(),
@@ -2871,7 +4119,7 @@ function buildSchema(z) {
     魂力等级: NN(0, 300, true), 先天魂力: NN(0, 30, true), 称号: DV(), 修为年限: NN(0, 1e8, true), 凶兽: B(), 神阶: SN(),
     // 极限阶位（§27.5）：只给 99 级、未成神的人，别的情况 finishPerson 清成 null
     极限阶位: pre(peakTier, z.enum(PEAK_TIERS).nullable()).catch(null),
-    等效等级: DV(), 下一道坎: DV(),
+    战力: DV(), 下一道坎: DV(),
     资源: O({ 气血: N(100, 0, 100, true), 魂力: N(100, 0, 1e9, true), 魂力上限: NN(1, 1e9, true), 精神: N(100, 0, 100, true), 投影气血: NN(0, 100, true) }),
     自动状态: DV(),
     伤势: SA(),
@@ -2897,7 +4145,7 @@ function buildSchema(z) {
   };
   const npcExtra = {
     在场: B(false), 位置: S(), 行动: S(), 情绪: S(), 心声: S(),
-    关系标签: SA(/[、，,]/u), 好感度: N(0, -200, 200, true), 好感阶段: DV(), 情意: NN(0, 100, true), 档差: DV(), 血脉关系: DV(),
+    关系标签: SA(/[、，,]/u), 好感度: N(0, -200, 200, true), 好感阶段: DV(), 情意: NN(0, 100, true), 对比: DV(), 血脉关系: DV(),
     联系方式: B(false),
     设定依据: E(['原文', '推定', '本卡规则'], '推定', ALIAS.设定依据),
   };
@@ -2908,7 +4156,7 @@ function buildSchema(z) {
 
   const Opponent = O({
     出身: E(['人类', '魂兽'], '人类', ALIAS.出身), 魂力等级: NN(0, 300, true), 修为年限: NN(0, 1e8, true), 凶兽: B(), 神阶: SN(), 神位: B(),
-    等效等级: DV(), 档差: DV(),
+    战力: DV(), 对比: DV(),
     资源: O({ 气血: N(100, 0, 100, true) }),
     生效状态: R(Effect), 说明: S(), 档案: SN(),
     血脉: Bloods, 血脉压制: DV(),
@@ -2948,8 +4196,19 @@ function buildSchema(z) {
       年限: NN(0, 1e8, true).optional(), 层级: SN().optional(), 品级: SN().optional(), 亲和度: NN(0, 100).optional(),
     })),
     战斗: O({
-      交战中: B(false), 地点: SN(), 局势: SN(), 伤害口径: DV(),
-      我方: SA(/[、，,]/u), 对手: R(Opponent), 已用越级条件: SA(),
+      交战中: B(false), 回合: N(0, 0, 9999, true), 地点: SN(), 局势: SN(), 伤害口径: DV(),
+      我方: SA(/[、，,]/u), 对手: R(Opponent),
+      态势: O({
+        地利: E(['主场大优', '小有地利', '中立', '地形不利', '绝地受制'], '中立', ALIAS.地利),
+        先手: E(['偷袭得手', '抢占先机', '正常交锋', '仓促遇袭', '中伏受制'], '正常交锋', ALIAS.先手),
+        敌方状态: E(['正常', '轻敌大意', '分心受制', '死战狂暴'], '正常', ALIAS.敌方状态),
+      }),
+      战术: ON({
+        指令: E(['常规交锋', '全力强攻', '游斗蓄势', '死守硬抗', '底牌杀器', '强行突围'], '常规交锋', ALIAS.战术指令),
+        杀器: SN(), 目标: SN(),
+      }, (v) => (typeof v === 'string' && v.trim() ? { 指令: v.trim() } : null)),
+      蓄势: N(0, 0, 6, true),
+      裁决: DV(),
     }),
     宗门: Sect,
     // 课单（§27.3）：这一轮谁实际修炼了多久；脚本在更新结束时结算进各人的修行簿，然后清空
@@ -3001,51 +4260,59 @@ function rebuildGuide(g, loc) {
 }
 
 // ───────── 人物派生 ─────────
-const MECH_FLOOR = Object.freeze({ 黄: 35, 紫: 55, 黑: 75, 红: 90 });
 const MECH_ACTIVE = /驾驶|出战|启动|启用|作战/u;
 const AUTO_KIND = Object.freeze({
-  斗铠: /斗铠/u, 机甲: /机甲/u, 双甲流: /双甲/u, 武魂真身: /真身/u, 魂力枯竭: /魂力枯竭|魂力耗尽/u,
+  斗铠: /斗铠/u, 机甲: /机甲/u, 双甲流: /双甲/u, 武魂真身: /真身/u, 融合技: /融合技/u, 魂力枯竭: /魂力枯竭|魂力耗尽/u,
 });
 
-function armorEffect(a, normal) {
+function armorEffect(a, refLv) {
   if (!a || a.状态 !== '穿戴中') return null;
   const core = /核心/u.test(a.形态);
   const n = a.字数;
-  const v = armorBonus(n, normal, a.契合度, core);
+  const mul = calcArmorMul(a, refLv);
+  const pct = Math.max(1, Math.round((mul - 1) * 100));
   const tag = core ? '核心部件' : '完整';
   const fitTxt = isNum(a.契合度) ? `，契合度 ${a.契合度}%` : '';
-  return { 类型: '加成', 数值: v, 剩余: '穿戴中', 来源: `${cnSmall(n)}字斗铠·${a.名称 || '斗铠'}（${tag}${fitTxt}）` };
+  return { 类型: '加成', 档位: null, 数值: pct, 剩余: '穿戴中', 来源: `${cnSmall(n)}字斗铠·${a.名称 || '斗铠'}（${tag}${fitTxt}，战力 ×${mul.toFixed(2)}）` };
 }
 function mechEffect(m) {
-  if (!m || !MECH_ACTIVE.test(m.状态) || !MECH_FLOOR[m.颜色]) return null;
-  return { 类型: '保底', 数值: MECH_FLOOR[m.颜色], 剩余: m.状态, 来源: `${m.颜色}级机甲${m.名称}` };
+  if (!m || !MECH_ACTIVE.test(m.状态) || !MECH_POWER_FLOOR[m.颜色]) return null;
+  return { 类型: '保底', 档位: null, 数值: 0, 剩余: m.状态, 来源: `${m.颜色}级机甲${m.名称}（保底战力 ${fmtPower(MECH_POWER_FLOOR[m.颜色])}）` };
 }
 
-// 重算自动生效状态：先清掉上一轮脚本加的，再按装备、领域、真身、资源重新生成
-function autoEffects(p, normal) {
+// 重算自动生效状态：先清掉上一轮脚本加的，再按装备、领域、真身、融合技、资源重新生成；手写正向加成强制锁上限 ≤35%
+function autoEffects(p, refLv) {
   const manual = {};
   for (const [k, e] of entriesOf(p.生效状态)) if (!e.自动) manual[k] = { ...e };
   const auto = {};
   const add = (name, e) => { if (e) auto[name] = { ...e, 自动: true }; };
   const g = p.装备 || {};
-  const ae = armorEffect(g.斗铠, normal), me = mechEffect(g.机甲);
+  const ae = armorEffect(g.斗铠, refLv), me = mechEffect(g.机甲);
   if (ae && me) {
-    const armorLv = normal + ae.数值;
-    const dualPlus = normal >= 100 ? 1 : normal >= 95 ? 2 : normal >= 85 ? 3 : 4;
-    let dualLv = Math.max(armorLv, me.数值) + dualPlus;
-    if (g.斗铠 && g.斗铠.字数 <= 3 && normal < 100) dualLv = Math.min(dualLv, 99);
-    if (normal < 140 && dualLv >= 140) dualLv = 139;
-    add('双甲流', { 类型: '保底', 数值: dualLv, 剩余: '斗铠与机甲同时在身', 来源: `${ae.来源}＋${me.来源}，双甲增幅 +${dualPlus}` });
+    add('双甲流', { 类型: '加成', 档位: null, 数值: Math.round(ae.数值 + 18), 剩余: '斗铠与机甲同时在身', 来源: `${ae.来源}＋${me.来源}，双甲协同 ×1.18` });
   } else {
     add('斗铠·' + (g.斗铠 && g.斗铠.名称 || '斗铠'), ae);
     add('机甲·' + (g.机甲 && g.机甲.名称 || '机甲'), me);
   }
   for (const [n, d] of entriesOf(p.领域)) {
-    if (d.状态 !== '展开中' || !isNum(d.加成百分比) || d.加成百分比 <= 0) continue;
-    add(n + '·展开', { 类型: '加成', 数值: Math.floor(d.加成百分比 / 10) * 3, 剩余: '展开中', 来源: `${n}（${d.加成百分比}%）` });
+    if (!d || d.状态 !== '展开中') continue;
+    const pct = clampN(Number(d.加成百分比) || 0, 0, 200);
+    const dg = Math.round(((d.层次 === '神级' ? 0.60 : 0.22) + (pct / 100) * 0.35) * 100);
+    add(n + '·展开', { 类型: '加成', 档位: null, 数值: dg, 剩余: '展开中', 来源: `${n}${pct ? `（${pct}%）` : ''}，战力 +${dg}%` });
   }
-  for (const [n, w] of entriesOf(p.武魂)) if (w.武魂真身 === '展开中') add('武魂真身·' + n, { 类型: '加成', 数值: 5, 剩余: '展开中', 来源: `${n}武魂真身` });
-  if (p.资源 && p.资源.魂力 <= 0) add('魂力枯竭', { 类型: '限制', 数值: 20, 剩余: '魂力恢复前', 来源: '魂力耗尽，不能释放魂技' });
+  for (const [n, w] of entriesOf(p.武魂)) {
+    if (w && w.武魂真身 === '展开中') {
+      const vg = w.品质 === '超神级' ? 48 : w.品质 === '神级' ? 40 : 32;
+      add('武魂真身·' + n, { 类型: '加成', 档位: null, 数值: vg, 剩余: '展开中', 来源: `${n}武魂真身，战力 +${vg}%` });
+    }
+  }
+  for (const [fn, fu] of entriesOf(p.融合技)) {
+    if (fu && fu.状态 === '施展中') {
+      const tier = inferFusionTier(fn, fu.品级, fu.效果);
+      add('融合技·' + fn, { 类型: '加成', 档位: null, 数值: 100, 剩余: '施展中', 来源: `${tier}武魂融合技「${fn}」合算跃迁` });
+    }
+  }
+  if (p.资源 && p.资源.魂力 <= 0) add('魂力枯竭', { 类型: '限制', 档位: '法则封禁', 数值: 76, 剩余: '魂力恢复前', 来源: '魂力耗尽，不能释放魂技与领域（实战战力 ×0.24）' });
   // AI 手写的同类条目由脚本条目顶替，避免重复计数
   const kinds = new Set();
   for (const k of Object.keys(auto)) for (const [kind, re] of Object.entries(AUTO_KIND)) if (re.test(k)) kinds.add(kind);
@@ -3053,10 +4320,11 @@ function autoEffects(p, normal) {
   for (const [k, e] of Object.entries(manual)) {
     const text = k + ' ' + (e.来源 || '');
     const dup = [...kinds].some((kind) => AUTO_KIND[kind].test(text)) || domains.some((d) => text.includes(d) && /展开/u.test(text));
-    if (dup) delete manual[k];
+    if (dup) { delete manual[k]; continue; }
+    if (e.类型 === '限制' && e.数值 < 0) e.数值 = -e.数值;
+    if (e.类型 === '加成' && !/炸环/u.test(text)) e.数值 = clampN(e.数值, 0, 35);
+    else if (e.类型 === '加成') e.数值 = clampN(e.数值, 0, 75);
   }
-  // 限制写成负数的统一成正数
-  for (const e of Object.values(manual)) if (e.类型 === '限制' && e.数值 < 0) e.数值 = -e.数值;
   return { ...manual, ...auto };
 }
 
@@ -3147,12 +4415,19 @@ function finishPerson(p, part, isHero) {
     p.资源.魂力 = clampN(Math.round(p.资源.魂力), 0, maxSp);
   }
   p.资源.魂力上限 = maxSp;
-  const normal = normalLevel(p, part);
-  p.生效状态 = autoEffects(p, normal);
-  p.等效等级 = { 常态: normal, 当前: currentLevel(normal, p.生效状态) };
+  p.精神力.境界 = p.精神力.神识 ? null : spiritRealm(p.精神力.点数, part);
+  // 神器品级与融合技品级按名字二次校准（对象键名在内部预处理时拿不到）
+  if (p.神途 && isObj(p.神途.神器)) {
+    for (const [an, art] of entriesOf(p.神途.神器)) if (art) art.品级 = inferArtifactTier(an, art.品级, art.说明);
+  }
+  if (isObj(p.融合技)) {
+    for (const [fn, fu] of entriesOf(p.融合技)) if (fu) fu.品级 = inferFusionTier(fn, fu.品级, fu.效果);
+  }
+  const refLv = realmLvOfPower(calcBasePower(p, part));
+  p.生效状态 = autoEffects(p, refLv);
+  p.战力 = calcPersonPower(p, part);
   p.称号 = titleOf(p, part);
   p.下一道坎 = nextHurdle(p, part, isHero);
-  p.精神力.境界 = p.精神力.神识 ? null : spiritRealm(p.精神力.点数, part);
   const auto = [];
   if (p.资源.魂力 <= 0) auto.push('魂力枯竭');
   if (p.资源.精神 <= 0) auto.push('精神崩溃');
@@ -3180,29 +4455,35 @@ function finishLuck(L, today) {
 }
 
 // ───────── 战斗 ─────────
-// 返回每个对手的 { 常态, 神位 }（血脉压制要按常态比修为、重算档差）
-function finishBattle(b, r, H, part) {
+function finishBattle(b, r, hero, part) {
   b.伤害口径 = b.交战中 ? DAMAGE_MODE[r.时空.时层] || '真实' : null;
+  if (!b.交战中) {
+    b.回合 = 0;
+    b.蓄势 = 0;
+  }
   const info = {};
   for (const [oppName, o] of entriesOf(b.对手)) {
     const linked = o.档案 && r.人物[o.档案];
     if (linked) {
-      o.等效等级 = { 当前: linked.等效等级.当前 };
-      o.档差 = linked.档差;
-      info[oppName] = { 常态: linked.等效等级.常态, 神位: isTrueGod(linked) };
+      o.战力 = { ...linked.战力, 乘区: { ...linked.战力.乘区, 明细: [...linked.战力.乘区.明细] } };
+      o.对比 = linked.对比;
+      info[oppName] = { 常态阶数: realmLvOfPower(linked.战力.常态), 神位: isTrueGod(linked) };
       continue;
     }
-    let normal = isNum(o.魂力等级) ? o.魂力等级 : isNum(o.修为年限) ? beastLevel(o.修为年限, o.凶兽) : 0;
-    if (!isNum(o.魂力等级) && isNum(o.修为年限) && isNonCombatBeast({ 姓名: oppName, 说明: o.说明 })) normal = Math.min(normal, 65);
-    if (part !== '斗4' && o.神阶 && GOD_LEVEL[o.神阶]) normal = Math.max(normal, GOD_LEVEL[o.神阶]);
-    normal = Math.round(normal);
     const eff = {};
     for (const [k, e] of entriesOf(o.生效状态)) eff[k] = e.类型 === '限制' && e.数值 < 0 ? { ...e, 数值: -e.数值 } : e;
     o.生效状态 = eff;
-    o.等效等级 = { 当前: currentLevel(normal, eff) };
-    const oppGod = !!(o.神位 || (o.神阶 && GOD_LEVEL[o.神阶] >= 100) || ((part === '神界' || part === '英雄') && normal >= 100));
-    o.档差 = gapOf(H, { 当前: o.等效等级.当前, 常态: normal, 神位: oppGod }, part);
-    info[oppName] = { 常态: normal, 神位: oppGod };
+    const oppGod = !!(o.神位 || (o.神阶 && GOD_LEVEL[o.神阶] >= 100) || ((part === '神界' || part === '英雄') && isNum(o.魂力等级) && o.魂力等级 >= 100));
+    const synth = {
+      姓名: oppName, 出身: o.出身, 魂力等级: o.魂力等级, 修为年限: o.修为年限, 凶兽: o.凶兽,
+      神阶: o.神阶 || (oppGod && part !== '斗4' ? '三级神' : null),
+      神途: oppGod ? { 神位: { 神阶: o.神阶 || '三级神' } } : {},
+      资源: { 气血: o.资源 ? o.资源.气血 : 100, 魂力: 100 },
+      生效状态: eff, 血脉: o.血脉, 说明: o.说明,
+    };
+    o.战力 = calcPersonPower(synth, part);
+    o.对比 = comparePower(hero.战力.实战, o.战力.实战);
+    info[oppName] = { 常态阶数: realmLvOfPower(o.战力.常态), 神位: oppGod };
   }
   return info;
 }
@@ -3224,36 +4505,41 @@ function finishRoot(r) {
 
   const P = part || '斗1';
   const hero = r.主角;
-  finishPerson(hero, P, true);
-  // 原作招在 finishPerson 之后补：重名的先跳过、上限先算好，过两遍结果才一样
-  fillCanonMoves(hero, hero.姓名, P, key, true, SELF_CAP.主角, selfTaken(hero));
-  xlFinish(hero, true);
-  finishLuck(hero.气运, key);
-  if (hero.姓名 && r.人物[hero.姓名]) delete r.人物[hero.姓名]; // 扮演原作角色时本人不进 NPC 档案
+  // 先整理血脉、气运、原作魂核魂灵与自创魂技，使 calcPersonPower 一次吃全所有加成
   hero.血脉 = finishBloods(hero.血脉, hero.姓名 || '主角');
-  const H = { ...hero.等效等级, 神位: isTrueGod(hero) };
+  finishLuck(hero.气运, key);
+  finishPerson(hero, P, true);
+  fillCanonMoves(hero, hero.姓名, P, key, true, SELF_CAP.主角, selfTaken(hero));
+  hero.战力 = calcPersonPower(hero, P);
+  xlFinish(hero, true);
+  if (hero.姓名 && r.人物[hero.姓名]) delete r.人物[hero.姓名]; // 扮演原作角色时本人不进 NPC 档案
+
   for (const [n, p] of entriesOf(r.人物)) {
     if (!p.姓名) p.姓名 = n;
-    // 原作魂核、极限阶位、魂灵为空时按日期补（§27.5，共用/魂核魂灵.js）；要在 finishPerson 之前，派生字段才跟得上
+    if (!Object.keys(p.血脉).length) p.血脉 = canonBloods(n, P, key) || (p.出身 === '魂兽' ? speciesBloods(p.种族) : null) || {};
+    p.血脉 = finishBloods(p.血脉, n);
     fillCanonCoreSpirit(p, n, P, key);
     finishPerson(p, P, false);
     fillCanonMoves(p, n, P, key, false, SELF_CAP.NPC, selfTaken(p));
+    p.战力 = calcPersonPower(p, P);
     xlFinish(p, false);
     p.好感阶段 = affectionStage(p.好感度);
-    p.档差 = gapOf(H, { ...p.等效等级, 神位: isTrueGod(p) }, P);
-    // 原作人物的血脉为空时按原作血脉表填，魂兽按种族查血脉谱（§2.1）
-    if (!Object.keys(p.血脉).length) p.血脉 = canonBloods(n, P, key) || (p.出身 === '魂兽' ? speciesBloods(p.种族) : null) || {};
-    p.血脉 = finishBloods(p.血脉, n);
+  }
+  // 武魂融合技施展中时合并搭档实战战力跃迁
+  applyActiveFusions(r, P);
+
+  for (const [, p] of entriesOf(r.人物)) {
+    p.对比 = comparePower(hero.战力.实战, p.战力.实战);
   }
   for (const [n, o] of entriesOf(r.战斗.对手)) o.血脉 = finishBloods(o.血脉, n);
-  const info = finishBattle(r.战斗, r, H, P);
-  // 血脉压制改了主角或对手的当前等效等级时，按新数重算档差
+  const info = finishBattle(r.战斗, r, hero, P);
+  // 同系血脉压制折减被压方实战战力后，同步刷新对比倍率与 ΔP
   if (applyBloodRelations(r, P, info)) {
-    const H2 = { ...hero.等效等级, 神位: isTrueGod(hero) };
-    for (const [, p] of entriesOf(r.人物)) p.档差 = gapOf(H2, { ...p.等效等级, 神位: isTrueGod(p) }, P);
-    for (const [n, o] of entriesOf(r.战斗.对手)) {
-      const m = info[n];
-      if (m) o.档差 = gapOf(H2, { 当前: o.等效等级.当前, 常态: m.常态, 神位: m.神位 }, P);
+    for (const [, p] of entriesOf(r.人物)) p.对比 = comparePower(hero.战力.实战, p.战力.实战);
+    for (const [, o] of entriesOf(r.战斗.对手)) {
+      const linked = o.档案 && r.人物[o.档案];
+      if (linked) { o.战力 = linked.战力; o.对比 = linked.对比; }
+      else o.对比 = comparePower(hero.战力.实战, o.战力.实战);
     }
   }
   for (const [n, it] of entriesOf(r.行囊)) if (it.数量 <= 0) delete r.行囊[n];
@@ -3359,7 +4645,7 @@ function crossPart(prev, next) {
   }
   // 编号重排成 P1、P2……
   next.永久改写 = Object.fromEntries(Object.values(next.永久改写).map((m, i) => ['P' + (i + 1), m]));
-  if (next.战斗) next.战斗 = { ...next.战斗, 交战中: false, 对手: {}, 我方: [], 已用越级条件: [], 局势: null, 地点: null, 伤害口径: null };
+  if (next.战斗) next.战斗 = { ...next.战斗, 交战中: false, 回合: 0, 对手: {}, 我方: [], 蓄势: 0, 战术: null, 裁决: null, 局势: null, 地点: null, 伤害口径: null };
   return log;
 }
 
@@ -12871,16 +14157,14 @@ function gfBlockSchema(z, gfType, extraShape, finish, tones, opts) {
   return typeof finish === 'function' ? base.transform(finish) : base;
 }
 
-/** 从 stat 读取主角等效等级（优先常态，免受临时加成波动影响） */
+/** 从 stat 读取主角修为参考阶数（由 3.0.0 常态战力反推，供奖池 1–5 强度段匹配） */
 function gfHeroEq(stat) {
   const h = stat && stat.主角;
   if (!h || typeof h !== 'object') return 1;
-  const eq = h.等效等级;
-  if (eq && typeof eq === 'object') {
-    if (Number.isFinite(eq.常态)) return eq.常态;
-    if (Number.isFinite(eq.当前)) return eq.当前;
+  if (h.战力 && typeof h.战力 === 'object' && Number.isFinite(h.战力.常态) && typeof realmLvOfPower === 'function') {
+    return Math.max(1, Math.round(realmLvOfPower(h.战力.常态)));
   }
-  return Number.isFinite(h.魂力等级) ? h.魂力等级 : 1;
+  return Number.isFinite(h.魂力等级) ? Math.max(1, h.魂力等级) : 1;
 }
 
 /** 从 stat 推断主角类型（给气运词条适用筛查用） */
@@ -13152,7 +14436,8 @@ function gfRollPoolReward({ pool, luckLib, stat, gfType, tier, source, rand = Ma
   const items = (Array.isArray(pool) ? pool : (pool && pool.奖品) || []).filter(
     (x) => x && x.品阶 === tier && !(gfType !== '深蓝加点' && x.落点 === '面板'),
   );
-  let cand = items.filter((x) => Array.isArray(x.强度段) && x.强度段.includes(band));
+  // 原版 145 件标了强度段（如 [1,2]），扩充的 3463 件未标强度段（代表全强度段通用，按品阶概率与当前段位折算生效）
+  let cand = items.filter((x) => !Array.isArray(x.强度段) || !x.强度段.length || x.强度段.includes(band));
   if (!cand.length && items.length) {
     // 退回距离当前强度段最近的候选
     let bestDist = Infinity;
@@ -13285,7 +14570,7 @@ function gfPromptContext(stat, env) {
   const h = (stat && stat.主角) || {};
   const t = (stat && stat.时空) || {};
   const G = (stat && stat.金手指) || {};
-  const eq = h.等效等级 && typeof h.等效等级 === 'object' ? (h.等效等级.当前 ?? h.等效等级.常态 ?? h.魂力等级) : h.魂力等级;
+  const pw = h.战力 && typeof h.战力 === 'object' ? (h.战力.实战文本 || fmtPower(h.战力.实战 || h.战力.常态)) : null;
   const souls = h.武魂 && typeof h.武魂 === 'object' ? Object.keys(h.武魂).join('、') : '';
   const present = stat && stat.人物 && typeof stat.人物 === 'object'
     ? Object.entries(stat.人物).filter(([, p]) => p && p.在场).map(([k]) => k)
@@ -13296,7 +14581,7 @@ function gfPromptContext(stat, env) {
     t.外界日期 ? `外界日期：${t.外界日期}` : '',
     t.地点 ? `地点：${t.地点}` : '',
     h.出身 ? `出身：${h.出身}` : '',
-    eq != null ? `等效等级：${eq}` : '',
+    pw ? `实战战力：${pw}` : '',
     h.魂力等级 != null ? `魂力：${h.魂力等级}级` : '',
     souls ? `武魂：${souls}` : '',
     h.伤势 && h.伤势 !== '无' ? `伤势：${h.伤势}` : '',
@@ -14956,12 +16241,26 @@ function takeHeirPass() {
   return false;
 }
 
-// 更新结束事件里改了等级或魂力以后，主结构的派生字段（称号、等效等级、档差、魂力上限、自动状态……）整份重算：
-// 和 MVU 每条命令后过的是同一遍结构，结果一致。照 MVU 的做法把结果并回去，叙事核心、金手指这些扩展键原样留着
-// （它们按等级算的派生值到下一次解析时再跟上）。结构解析会清空 SBC_NOTES，先存下再放回
+// 发给 AI 前由斗罗楼层脚本锁定的《本轮战斗裁决单》（只能由主页面脚本挂，AI 回复文字碰不到）：取走并核销
+function takeBattleVerdict() {
+  try {
+    const W = window.parent && window.parent !== window ? window.parent : window;
+    const v = W.__DL_BATTLE_VERDICT__;
+    if (v && typeof v.at === 'number' && Date.now() - v.at < 600000) {
+      delete W.__DL_BATTLE_VERDICT__;
+      return v.verdict || null;
+    }
+  } catch (_) { /* 读不到主页面就当没有 */ }
+  return null;
+}
+
+// 更新结束事件里改了等级、气血或魂力以后，主结构的派生字段（称号、战力、对比、魂力上限、自动状态……）整份重算：
+// 和 MVU 每条命令后过的是同一遍结构，结果一致。保留脚本盖章的 战斗.裁决（DV 默认置空）与叙事核心、金手指扩展键。
 function refreshDerived(stat) {
   const keep = SBC_NOTES.slice();
+  const stampedVerdict = stat && stat.战斗 && stat.战斗.裁决 ? JSON.parse(JSON.stringify(stat.战斗.裁决)) : null;
   const fresh = Schema.parse(JSON.parse(JSON.stringify(stat)));
+  if (stampedVerdict && fresh.战斗) fresh.战斗.裁决 = stampedVerdict;
   Object.assign(stat, fresh);
   SBC_NOTES.length = 0;
   for (const n of keep) SBC_NOTES.push(n);
@@ -14990,6 +16289,17 @@ async function watchCrossPart() {
       if (r.log.length) console.info('[斗罗ZOD] 修行簿结算', r.log);
     } catch (e) {
       console.error('[斗罗ZOD] 修行簿结算失败，等级保持 AI 写的样子', e);
+    }
+    // 战斗防口胡第 3 道铁闸（ADR 0016）：按发前真随机锁定的《本轮战斗裁决单》硬回滚越界扣血、非法抹杀归档、擅自收战，并核销杀器库存与魂力代价
+    try {
+      const verdict = takeBattleVerdict();
+      if (verdict && variables && variables.stat_data) {
+        const bLog = guardBattle(before && before.stat_data, variables.stat_data, verdict);
+        refreshDerived(variables.stat_data);
+        if (bLog && bLog.length) console.warn('[斗罗ZOD] 战斗防口胡拦截', bLog);
+      }
+    } catch (e) {
+      console.error('[斗罗ZOD] 战斗把关失败，保持当前变量', e);
     }
     // 宗门与血脉：兴衰一格、单轮幅度、月结、完工、陨落、遗传建议；最后整份重写 脚本提醒
     try {

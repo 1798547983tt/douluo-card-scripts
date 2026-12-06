@@ -1,4 +1,4 @@
-// 斗罗远程正文 gf-zhutiandaida.js 2.2.0
+// 斗罗远程正文 gf-zhutiandaida.js 3.0.0
 // 斗罗金手指·诸天代打：由 源码/build.py 生成，勿手改。逻辑见 源码/金手指/类型/诸天代打.js，主页面见 源码/金手指/页面/，接线见 源码/金手指/入口.js。
 import { registerMvuSchema } from "https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource/dist/util/mvu_zod.js";
 
@@ -258,9 +258,8 @@ function pianTable(index) {
   return rows;
 }
 
-// ───────── 力量尺度（ADR 0003）─────────
-const QUALITY_BONUS = Object.freeze({ 废: -5, 普通: 0, 优秀: 2, 顶级: 5, 神级: 10, 超神级: 15 });
-const GOD_LEVEL = Object.freeze({ 神官: 99, 三级神: 100, 二级神: 110, 一级神: 120, 神王: 150 });
+// ───────── 力量辅助（3.0.0 综合战力与对抗骰详见 共用/战力.js，ADR 0016）─────────
+const GOD_LEVEL = Object.freeze({ 神官: 99, 三级神: 100, 二级神: 110, 一级神: 120, 准神王: 135, 神王: 150 });
 const BEAST_POINTS = [[10, 10], [100, 24], [1e3, 44], [1e4, 70], [5e4, 86], [1e5, 95], [1e6, 109]];
 const FIERCE_POINTS = [[2e5, 98], [3e5, 100], [4e5, 101], [5e5, 103], [7e5, 105], [8e5, 108], [9e5, 108], [9.9e5, 109], [1e6, 109]];
 const NON_COMBAT_BEAST = /天梦冰蚕|非战斗魂兽|不擅战斗|无战斗力|无攻击力/u;
@@ -285,7 +284,7 @@ function linInterp(points, x) {
   }
   return points[points.length - 1][1];
 }
-// 魂兽修为年限 → 等效等级：十年 10、百年 24、千年 44、万年 70、十万年 95、凶兽 98–108（80万年帝天 108）、百万年战力型 109
+// 魂兽修为年限 → 魂力池容量参考阶（供 maxSoulPower 派生蓝条上限用）
 function beastLevel(years, fierce) {
   if (!isNum(years) || years <= 0) return 0;
   if (years >= 1e6) return 109;
@@ -300,113 +299,13 @@ function activeSoul(p) {
 }
 const hasSeat = (p) => !!(p && p.神途 && p.神途.神位);
 const isTrueGod = (p) => hasSeat(p) || !!(p && p.神阶 && GOD_LEVEL[p.神阶] >= 100);
-// 常态等效等级 = 原作数值折算 + 武魂品质（95 级以上不计）；天梦冰蚕等非战斗魂兽肉搏折算封顶 65
-function normalLevel(p, part) {
-  let base = 0;
-  if (isNum(p.魂力等级)) base = p.魂力等级;
-  else if (isNum(p.修为年限)) {
-    base = beastLevel(p.修为年限, p.凶兽);
-    if (isNonCombatBeast(p)) base = Math.min(base, 65);
-  }
-  const seat = p.神途 && p.神途.神位;
-  if (seat && part !== '斗4' && GOD_LEVEL[seat.神阶]) base = Math.max(base, GOD_LEVEL[seat.神阶]);
-  if (!seat && part !== '斗4' && GOD_LEVEL[p.神阶]) base = Math.max(base, GOD_LEVEL[p.神阶]);
-  let q = 0;
-  if (isNum(p.魂力等级)) {
-    const w = activeSoul(p);
-    if (w) {
-      if (base < 95) q = QUALITY_BONUS[w.品质] || 0;
-      else if (w.品质 === '超神级' && base < 120) q = 5;
-    }
-  }
-  return Math.max(0, Math.round(base + q + peakBonus(p, part, base + q)));
-}
-// 极限阶位（§27.5，本卡规则）：只给 99 级、未成神的人；准半神 +0、半神 +2、准神 +4，精神力到神元境再 +1。
-// 斗4 100 级就是神级，这一加成在斗4 不越过 99（准神在斗4 叫“半步神级”，只作显示）
 const PEAK_TIERS = Object.freeze(['准半神', '半神', '准神']);
-const PEAK_BONUS = Object.freeze({ 准半神: 0, 半神: 2, 准神: 4 });
-function peakBonus(p, part, sofar) {
-  if (p.魂力等级 !== 99 || isTrueGod(p) || (p.神阶 && GOD_LEVEL[p.神阶])) return 0;
-  let b = PEAK_BONUS[p.极限阶位] || 0;
-  const sp = p.精神力 || {};
-  if (!sp.神识 && spiritRealm(sp.点数, part) === '神元境') b += 1;
-  if (part === '斗4') b = Math.max(0, Math.min(b, 99 - sofar));
-  return b;
-}
 // 极限阶位的显示：斗3（及神界、英雄）用原名；斗4 准神叫半步神级、另两层不另标；斗1、斗2 不出现这三个词
 function peakLabel(tier, part) {
   if (!PEAK_TIERS.includes(tier)) return null;
   if (part === '斗1' || part === '斗2') return null;
   if (part === '斗4') return tier === '准神' ? '半步神级' : null;
   return tier;
-}
-// 斗铠 1–6 字宿主等级衰减曲线：严格单调不倒挂，1–3 字凡间封顶 99，4 字准神（99+4字=105），6 字不单靠斗铠破 140 神王线
-const ARMOR_BONUS_PTS = Object.freeze({
-  1: [[10, 8], [50, 8], [70, 6], [80, 4], [90, 2], [98, 1], [99, 0]],
-  2: [[10, 13], [60, 13], [70, 10], [80, 7], [90, 4], [95, 2], [98, 1], [99, 0]],
-  3: [[10, 18], [60, 18], [70, 15], [80, 11], [90, 6], [95, 3], [98, 1], [99, 0]],
-  4: [[10, 22], [70, 22], [80, 17], [85, 14], [90, 11], [95, 8], [99, 6], [100, 5], [110, 3], [120, 2], [150, 1]],
-  5: [[10, 26], [70, 26], [80, 19], [90, 14], [95, 11], [99, 9], [100, 9], [110, 7], [120, 5], [130, 3], [140, 2], [150, 2]],
-  6: [[10, 30], [70, 30], [80, 23], [90, 17], [95, 14], [99, 12], [100, 12], [110, 10], [120, 8], [130, 6], [135, 4], [140, 3], [150, 3]],
-});
-function armorBonus(words, normal, fit = null, isCore = false) {
-  const w = clampN(Math.round(Number(words) || 0), 1, 6);
-  const lv = Math.max(0, Number(normal) || 0);
-  const raw = linInterp(ARMOR_BONUS_PTS[w], lv);
-  const coreMul = isCore ? 0.6 : 1;
-  const fitMul = isNum(fit) ? clampN(0.5 + 0.5 * (clampN(fit, 0, 100) / 100), 0.5, 1) : 1;
-  let b = Math.round(raw * coreMul * fitMul);
-  if (w <= 3) {
-    if (lv >= 99) return 0;
-    b = Math.min(b, Math.max(0, 99 - Math.round(lv)));
-  }
-  if (w >= 4 && !isCore && lv >= 85 && lv < 99 && (fit == null || fit >= 60)) {
-    b = Math.max(b, 99 - Math.round(lv));
-  }
-  if (lv < 140 && Math.round(lv) + b >= 140) b = Math.max(0, 139 - Math.round(lv));
-  return Math.max(0, b);
-}
-// 当前 = 常态 + 加成（取最高）与保底取大 − 限制（累加），再压上限
-function currentLevel(normal, effects) {
-  let bonus = 0, floor = -Infinity, minus = 0, cap = Infinity;
-  for (const [, e] of entriesOf(effects)) {
-    const v = isNum(e && e.数值) ? e.数值 : 0;
-    if (e.类型 === '加成') bonus = Math.max(bonus, v);
-    else if (e.类型 === '保底') floor = Math.max(floor, v);
-    else if (e.类型 === '限制') minus += v;
-    else if (e.类型 === '上限') cap = Math.min(cap, v);
-  }
-  return Math.max(0, Math.round(Math.min(Math.max(normal + bonus, floor) - minus, cap)));
-}
-
-// 档差（本卡规则）：差 <5 势均力敌；5–10 差距明显；11–20 压制；>20 碾压；90 级以上每级按 3 级算；跨大层次直接碾压
-// 斗1–斗3 及神界/英雄中，100–109 为准神/高阶凶兽战力带，仅凝聚神位/神阶者算“神”，避免无神位凶兽或准神误触神凡免疫
-const adjLevel = (x) => (x <= 90 ? x : 90 + (x - 90) * 3);
-function bigTier(eq, part, seat) {
-  if (part === '斗4') return eq >= 150 ? 4 : eq >= 120 ? 3 : eq >= 110 ? 2 : eq >= 100 ? 1 : 0;
-  return seat ? 1 : 0;
-}
-const TIER_NAME = Object.freeze({ 斗4: ['非神', '神级', '真神', '超神', '神王'], 其他: ['凡人', '神'] });
-const NEED = Object.freeze({ 势均力敌: 0, 差距明显: 1, 压制: 2, 碾压: null });
-const bandOf = (a) => (a < 5 ? '势均力敌' : a <= 10 ? '差距明显' : a <= 20 ? '压制' : '碾压');
-/** h、o：{ 当前, 常态, 神位(bool) }。差值 = 主角当前 − 对方当前（原始等级差）；局面按折算后的差判定；
- *  大层次按常态与神位定，斗铠、领域这类临时加成不会把人抬成“神”。 */
-function gapOf(h, o, part) {
-  const d = h.当前 - o.当前, a = Math.abs(adjLevel(h.当前) - adjLevel(o.当前));
-  const nh = isNum(h.常态) ? h.常态 : h.当前, no = isNum(o.常态) ? o.常态 : o.当前;
-  const th = bigTier(nh, part, h.神位), to = bigTier(no, part, o.神位);
-  const names = part === '斗4' ? TIER_NAME.斗4 : TIER_NAME.其他;
-  if (th !== to) {
-    return { 局面: '碾压', 差值: d, 强方: th > to ? '主角' : '对方', 需越级条件: null, 说明: `跨大层次：${names[th]}对${names[to]}，只能逃、拖、求援或谈判` };
-  }
-  if (part === '斗4' && th > 0 && !!h.神位 !== !!o.神位) {
-    return { 局面: '差距明显', 差值: d, 强方: h.神位 ? '主角' : '对方', 需越级条件: 1, 说明: '有神位者对同阶野神' };
-  }
-  const 局面 = bandOf(a);
-  return {
-    局面, 差值: d, 强方: a < 5 ? '相当' : d > 0 ? '主角' : '对方', 需越级条件: NEED[局面],
-    说明: 局面 !== bandOf(Math.abs(d)) ? `90 级以上每级按 3 级算（折算后差 ${a}）` : '',
-  };
 }
 
 // ───────── 称号、下一道坎、精神力境界 ─────────
@@ -668,6 +567,1311 @@ function parseWalletHint(text, part) {
     return hit ? out : null;
   }
   return null;
+}
+
+/* 斗罗变量 · 3.0.0 全维度综合战力与 2d10 对抗骰裁决引擎（纯函数，不碰 DOM / z / 宿主）
+ * 依赖（同一作用域）：共用/规则.js；宗门血脉加载后可读 bloodTier / BLOOD_TIERS。
+ * 设计依据：ADR 0016（废除等效等级，改用全维度乘算战力、2d10 对抗骰与四闸防口胡裁决）。
+ */
+
+// ───────── 1. 基准修为战力标尺与双向折算 ─────────
+// 裸装 + 同级标准最佳配环下的修为基准锚点（对数线性插值，严格单调递增）
+const BASE_POWER_PTS = Object.freeze([
+  [0, 8], [1, 15], [10, 100], [20, 300], [30, 1000], [40, 3200],
+  [50, 10000], [60, 32000], [70, 120000], [80, 400000], [89, 1100000],
+  [90, 1500000], [91, 2200000], [92, 3300000], [93, 5000000], [94, 7500000],
+  [95, 16000000], [96, 24000000], [97, 36000000], [98, 55000000], [99, 90000000],
+  [100, 800000000], [110, 3000000000], [120, 12000000000], [135, 50000000000],
+  [150, 200000000000], [160, 500000000000],
+]);
+
+// 99 级极限斗罗三阶基准（准半神 9,000万 / 半神 1.5亿 / 准神 2.6亿；神元境再拔高 18%）
+const PEAK_BASE_POWER = Object.freeze({ 准半神: 90000000, 半神: 150000000, 准神: 260000000 });
+
+// 神位神阶基准（斗1–斗3 及神界/英雄；斗4 100+ 级与神阶取高）
+const GOD_BASE_POWER = Object.freeze({
+  神官: 90000000,
+  三级神: 800000000,
+  二级神: 3000000000,
+  一级神: 12000000000,
+  准神王: 50000000000,
+  神王: 200000000000,
+});
+
+// 魂兽与凶兽修为年限基准（已内含该年限魂兽常规体魄与本族基础血脉；帝天 80 万年常态约 3.8 亿）
+const BEAST_POWER_PTS = Object.freeze([
+  [1, 15], [10, 100], [100, 250], [1000, 4500], [10000, 120000],
+  [50000, 650000], [99999, 9500000], [100000, 18000000], [199999, 48000000],
+]);
+const FIERCE_POWER_PTS = Object.freeze([
+  [200000, 65000000], [300000, 100000000], [400000, 135000000],
+  [500000, 190000000], [700000, 280000000], [800000, 380000000],
+  [900000, 430000000], [990000, 480000000], [1000000, 520000000],
+]);
+
+// 对数空间的线性插值（y 取对数，保证指数曲线平滑）
+function expInterp(points, x) {
+  if (x <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i += 1) {
+    const [x0, y0] = points[i - 1], [x1, y1] = points[i];
+    if (x <= x1) {
+      const t = x1 === x0 ? 0 : (x - x0) / (x1 - x0);
+      return Math.exp(Math.log(y0) + t * (Math.log(y1) - Math.log(y0)));
+    }
+  }
+  const [x0, y0] = points[points.length - 2], [x1, y1] = points[points.length - 1];
+  const slope = (Math.log(y1) - Math.log(y0)) / Math.max(1, x1 - x0);
+  return Math.exp(Math.log(y1) + Math.min(30, x - x1) * slope);
+}
+
+// x 与 y 均取对数插值（用于魂兽年限）
+function logLogInterp(points, x) {
+  if (x <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i += 1) {
+    const [x0, y0] = points[i - 1], [x1, y1] = points[i];
+    if (x <= x1) {
+      const t = (Math.log10(Math.max(1, x)) - Math.log10(Math.max(1, x0))) / Math.max(1e-9, Math.log10(x1) - Math.log10(x0));
+      return Math.exp(Math.log(y0) + t * (Math.log(y1) - Math.log(y0)));
+    }
+  }
+  return points[points.length - 1][1];
+}
+
+/** 任意修为参考等级（0–160）对应的标准基准战力 */
+function basePowerAtLv(lv) {
+  if (!isNum(lv) || lv <= 0) return 8;
+  return Math.round(expInterp(BASE_POWER_PTS, clampN(lv, 0, 165)));
+}
+
+/** 由战力数值反推连续参考阶数（0–160，保留 1 位小数；供折算境界、宗门实力与旧成就条件无损映射） */
+function realmLvOfPower(power) {
+  const p = isNum(power) ? Math.max(8, power) : 8;
+  if (p <= BASE_POWER_PTS[0][1]) return 0;
+  for (let i = 1; i < BASE_POWER_PTS.length; i += 1) {
+    const [x0, y0] = BASE_POWER_PTS[i - 1], [x1, y1] = BASE_POWER_PTS[i];
+    if (p <= y1) {
+      // 99 级（9000万）与 100 级神级（8亿）之间是准神/高阶凶兽战力带（映射为 99.0–99.9，满 8 亿才算破百入神级）
+      if (x0 === 99 && x1 === 100) {
+        if (p < y1) {
+          const r = (Math.log(p) - Math.log(y0)) / (Math.log(y1) - Math.log(y0));
+          return Math.round((99 + r * 0.9) * 10) / 10;
+        }
+        return 100;
+      }
+      const t = (Math.log(p) - Math.log(y0)) / Math.max(1e-9, Math.log(y1) - Math.log(y0));
+      return Math.round((x0 + t * (x1 - x0)) * 10) / 10;
+    }
+  }
+  return 160;
+}
+
+/** 战力大数字可读化：850 / 3,200 / 12.5万 / 1,850万 / 3.80亿 / 2,000亿 */
+function fmtPower(n) {
+  if (!isNum(n) || n <= 0) return '0';
+  const v = Math.round(n);
+  if (v < 10000) return v.toLocaleString('en-US');
+  if (v < 100000000) {
+    const w = v / 10000;
+    const s = w >= 100 ? Math.round(w).toLocaleString('en-US') : w >= 10 ? w.toFixed(1).replace(/\.0$/, '') : w.toFixed(2).replace(/\.?0+$/, '');
+    return s + '万';
+  }
+  const y = v / 100000000;
+  if (y >= 10000) {
+    const wy = y / 10000;
+    return (wy >= 100 ? Math.round(wy).toLocaleString('en-US') : wy.toFixed(1).replace(/\.0$/, '')) + '万亿';
+  }
+  const s = y >= 100 ? Math.round(y).toLocaleString('en-US') : y >= 10 ? y.toFixed(1).replace(/\.0$/, '') : y.toFixed(2).replace(/0$/, '').replace(/\.$/, '');
+  return s + '亿';
+}
+
+/** 战力数值 → 直观折算境界评语（只读辅助显示，不参与判定） */
+function realmTextOfPower(power, part) {
+  if (!isNum(power) || power <= 0) return '凡俗未入流';
+  const p1 = part === '斗1';
+  if (power >= 150000000000) return '神王境战力';
+  if (power >= 40000000000) return part === '斗4' ? '约当准神王（135级+）' : '半步神王战力';
+  if (power >= 9500000000) return part === '斗4' ? '约当超神级（120级+）' : '约当一级神祇';
+  if (power >= 2400000000) return part === '斗4' ? '约当真神级（110级+）' : '约当二级神祇';
+  if (power >= 720000000) return part === '斗4' ? '约当神级（100级+）' : '约当三级神祇';
+  if (power >= 450000000) return '半步真神极境';
+  if (power >= 230000000) return part === '斗4' ? '约当半步神级' : '约当99级准神';
+  if (power >= 135000000) return p1 ? '约当99级绝世斗罗高段' : '约当99级半神';
+  if (power >= 80000000) return p1 ? '约当99级绝世斗罗' : '约当99级极限斗罗';
+  const lv = Math.max(1, Math.min(98, Math.round(realmLvOfPower(power))));
+  if (lv >= 95) return `约当 ${lv} 级${p1 ? '巅峰斗罗' : '超级斗罗'}`;
+  if (lv >= 91) return `约当 ${lv} 级封号斗罗`;
+  if (lv === 90) return '约当 90 级准封号';
+  const idx = clampN(Math.ceil(lv / 10) - 1, 0, 8);
+  const titles = ['魂士', '魂师', '大魂师', '魂尊', '魂宗', '魂王', '魂帝', '魂圣', '魂斗罗'];
+  return `约当 ${lv} 级${titles[idx]}`;
+}
+
+/** 魂兽修为年限 → 基准战力 */
+function beastBasePower(years, fierce) {
+  if (!isNum(years) || years <= 0) return 10;
+  if (years >= 1000000) return Math.round(520000000 * Math.pow(years / 1000000, 0.6));
+  if (fierce || years >= 200000) return Math.round(logLogInterp(FIERCE_POWER_PTS, Math.max(years, 200000)));
+  return Math.round(logLogInterp(BEAST_POWER_PTS, years));
+}
+
+// ───────── 2. 三大乘区全维度战力拆解 ─────────
+// 温和递减压缩：防止单一子项叠到离谱，同时不设死板硬上限
+function softGain(x, knee = 0.8, tail = 0.45) {
+  if (!isNum(x) || x <= 0) return x || 0;
+  return x <= knee ? x : knee + (x - knee) * tail;
+}
+
+const SOUL_QUALITY_GAIN = Object.freeze({
+  废: -0.30, 普通: 0, 优秀: 0.12, 顶级: 0.28, 神级: 0.65, 超神级: 1.20,
+});
+const BLOOD_TIER_GAIN = Object.freeze({
+  凡血: 0.04, 灵血: 0.10, 真灵: 0.22, 帝皇: 0.42, 至尊: 0.72, 太初: 1.25,
+});
+// 魂兽本体基准已含自身年限对应的常规血脉，仅超出年限预期的上位血脉计额外本源增幅
+function beastExpectedBloodGain(years, fierce) {
+  if (!isNum(years) || years <= 0) return 0;
+  if (years >= 700000) return 0.55;
+  if (fierce || years >= 200000) return 0.35;
+  if (years >= 100000) return 0.22;
+  if (years >= 10000) return 0.10;
+  return 0.04;
+}
+
+const LUCK_COMBAT_RE = /战力|交战|对敌|杀伐|破防|攻伐|强攻|暴击|锋芒|霸体|不败|越阶|越级|死战|血战|神威|剑意|枪意|拳意|锤意|无敌|护体|减伤|压制对手/u;
+const LUCK_COMBAT_TIER = Object.freeze({ 白: 0.03, 黄: 0.06, 紫: 0.10, 红: 0.16, 金: 0.25, 彩: 0.38, 厄: -0.08, 绝: -0.12 });
+
+// 标准最佳配环各环参考年限（两黄两紫五黑）
+const STD_RING_YEARS = Object.freeze([400, 700, 1500, 4500, 10000, 20000, 40000, 65000, 90000]);
+const BONE_SLOT_WEIGHT = Object.freeze({ 躯干: 1.5, 外附: 1.35, 头: 1.3, 右臂: 1.1, 左臂: 1.0, 左腿: 0.9, 右腿: 0.9 });
+const CORE_FORM_GAIN = Object.freeze({ 魂核: 0.12, 精神魂核: 0.14, 同位共振: 0.18, 阴阳互补: 0.24, 龙核: 0.26, 三魂核: 0.30 });
+const SELF_SKILL_GAIN = Object.freeze({ 初成: 0.04, 小成: 0.08, 大成: 0.14, 圆满: 0.22 });
+
+// 斗铠 1–6 字穿戴乘数（在宿主修为阶数上平滑衰减：低阶跨大阶，高阶稳步增幅且不虚胖）
+const ARMOR_MUL_PTS = Object.freeze({
+  1: [[10, 2.20], [50, 1.85], [70, 1.45], [80, 1.28], [90, 1.15], [99, 1.05], [120, 1.02]],
+  2: [[10, 3.20], [60, 2.40], [70, 1.85], [80, 1.52], [90, 1.28], [95, 1.15], [99, 1.08], [120, 1.03]],
+  3: [[10, 4.50], [60, 3.40], [70, 2.50], [80, 1.90], [90, 1.52], [95, 1.32], [99, 1.18], [120, 1.06]],
+  4: [[10, 6.50], [70, 4.50], [80, 3.20], [90, 2.45], [95, 2.15], [99, 1.95], [100, 1.55], [110, 1.32], [120, 1.18], [150, 1.08]],
+  5: [[70, 5.50], [90, 3.10], [99, 2.40], [100, 1.95], [110, 1.62], [120, 1.38], [135, 1.22], [150, 1.12]],
+  6: [[70, 7.00], [90, 3.80], [99, 2.95], [100, 2.45], [110, 2.05], [120, 1.75], [135, 1.48], [150, 1.25]],
+});
+
+const MECH_POWER_FLOOR = Object.freeze({ 白: 300, 黄: 3500, 紫: 25000, 黑: 250000, 红: 2500000 });
+const ARTIFACT_SUPER_RE = /海神三叉戟|三叉戟|修罗剑|修罗魔剑|修罗血剑|黄金龙枪|白银龙枪|银龙枪|天圣裂渊戟|龙神核心|龙神之心|永恒之眼|三界审判之剑|混沌之剑|恨地无环|审判天平|超神器/u;
+const ARTIFACT_HALF_RE = /半神器|伪神器|神器雏形|残片|仿品/u;
+const ARTIFACT_GAIN = Object.freeze({ 半神器: 0.25, 神器: 0.75, 超神器: 1.85 });
+
+const FUSION_SUPER_RE = /龙神变|九彩神龙|双神龙变|神王融合/u;
+const FUSION_GOD_RE = /双神共存|复活之光|璀璨中的凋零|黄金之路|极冻中的炽烈|天帝之锤|紫金蝶龙变|冰霜中的独舞|女神蝶/u;
+const FUSION_TOP_RE = /幽冥白虎|妖魅|冰雪飘零|黄金圣龙|天罗地网/u;
+const FUSION_TIER_MUL = Object.freeze({ 普通: 1.8, 顶级: 2.8, 神级: 4.5, 超神级: 8.0 });
+
+// 一次性杀器：定装魂导炮弹（1–12级）单发威能峰值 & 绝世唐门暗器表
+const SHELL_PEAK_POWER = Object.freeze({
+  1: 250, 2: 800, 3: 2800, 4: 9000, 5: 35000, 6: 150000,
+  7: 800000, 8: 6000000, 9: 180000000, 10: 700000000, 11: 2500000000, 12: 8500000000,
+});
+const HIDDEN_WEAPONS = Object.freeze([
+  { 名: '观音有泪', 匹配: /观音有泪/u, 峰值: 450000000, 法则破防: true, 耗空魂力: true, 需四绝: true, 说明: '无视防御一点穿透，命中可跨阶重创真神（受神躯不死性约束不秒满血真神），用后魂力归零' },
+  { 名: '佛怒唐莲', 匹配: /佛怒唐莲/u, 峰值: 35000000, 法则破防: false, 耗空魂力: false, 需四绝: false, 说明: '唐门绝顶机括范围轰炸，足以重创或轰杀寻常封号斗罗' },
+  { 名: '菩提血', 匹配: /菩提血/u, 峰值: 22000000, 法则破防: true, 耗空魂力: false, 需四绝: true, 说明: '凝血化晶破防奇袭' },
+  { 名: '阎王帖', 匹配: /阎王帖/u, 峰值: 12000000, 法则破防: false, 耗空魂力: false, 需四绝: false, 说明: '极致剧毒附骨针，无护体神光或极致净化者中则重创' },
+  { 名: '暴雨梨花针', 匹配: /暴雨梨花针/u, 峰值: 9000000, 法则破防: false, 耗空魂力: false, 需四绝: false, 说明: '二十七枚连珠攒射破护体罡气' },
+  { 名: '孔雀翎', 匹配: /孔雀翎/u, 峰值: 1800000, 法则破防: false, 耗空魂力: false, 需四绝: false, 说明: '三百六十五枚扇面暗器覆盖中低阶强者' },
+  { 名: '子母追魂夺命胆', 匹配: /追魂夺命胆/u, 峰值: 450000, 法则破防: false, 耗空魂力: false, 需四绝: false, 说明: '毒雾双球奇袭' },
+  { 名: '诸葛神弩', 匹配: /诸葛神弩/u, 峰值: 35000, 法则破防: false, 耗空魂力: false, 需四绝: false, 说明: '机括劲弩齐射威胁魂宗以下' },
+]);
+
+function inferArtifactTier(name, rawTier, desc) {
+  if (rawTier === '半神器' || rawTier === '神器' || rawTier === '超神器') return rawTier;
+  const text = `${name || ''} ${desc || ''}`;
+  if (ARTIFACT_SUPER_RE.test(text)) return '超神器';
+  if (ARTIFACT_HALF_RE.test(text)) return '半神器';
+  return '神器';
+}
+
+function inferFusionTier(name, rawTier, desc) {
+  if (rawTier === '普通' || rawTier === '顶级' || rawTier === '神级' || rawTier === '超神级') return rawTier;
+  const text = `${name || ''} ${desc || ''}`;
+  if (FUSION_SUPER_RE.test(text)) return '超神级';
+  if (FUSION_GOD_RE.test(text)) return '神级';
+  if (FUSION_TOP_RE.test(text)) return '顶级';
+  return '普通';
+}
+
+/** 生命大层次编号：斗4 以前 0=凡俗, 1=持神位真神, 2=神王；斗4 0=非神, 1=神级, 2=真神, 3=超神, 4=神王 */
+function lifeTierOf(p, part) {
+  const seat = p && p.神途 && p.神途.神位;
+  const rank = (seat && seat.神阶) || (p && p.神阶) || '';
+  const L = p && isNum(p.魂力等级) ? p.魂力等级 : 0;
+  if (part === '斗4') {
+    if (rank === '神王' || L >= 150) return 4;
+    if (rank === '准神王' || rank === '一级神' || L >= 120) return 3;
+    if (rank === '二级神' || L >= 110) return 2;
+    if (rank === '三级神' || L >= 100) return 1;
+    return 0;
+  }
+  if (rank === '神王') return 2;
+  if (seat || (rank && GOD_BASE_POWER[rank] >= 800000000)) return 1;
+  return 0;
+}
+
+/** 计算人物修为基准战力（尚未乘三大配置乘区） */
+function calcBasePower(p, part) {
+  if (!p) return 10;
+  let base = 10;
+  const isBeast = !isNum(p.魂力等级) && isNum(p.修为年限);
+  if (isNum(p.魂力等级)) {
+    base = basePowerAtLv(p.魂力等级);
+    if (p.魂力等级 === 99 && !isTrueGod(p)) {
+      if (PEAK_BASE_POWER[p.极限阶位]) base = Math.max(base, PEAK_BASE_POWER[p.极限阶位]);
+      const sp = p.精神力 || {};
+      if (!sp.神识 && spiritRealm(sp.点数, part) === '神元境') base = Math.round(base * 1.18);
+    }
+  } else if (isBeast) {
+    base = beastBasePower(p.修为年限, p.凶兽);
+    if (isNonCombatBeast(p)) base = Math.min(base, 45000);
+  }
+  const seat = p.神途 && p.神途.神位;
+  if (seat && GOD_BASE_POWER[seat.神阶]) base = Math.max(base, GOD_BASE_POWER[seat.神阶]);
+  if (!seat && p.神阶 && GOD_BASE_POWER[p.神阶]) base = Math.max(base, GOD_BASE_POWER[p.神阶]);
+  // 斗4 无神位野神同阶底蕴弱于持神位正神约 25%
+  if (part === '斗4' && p.神途 && p.神途.野神 && !seat && isNum(p.魂力等级) && p.魂力等级 >= 100) {
+    base = Math.round(base * 0.75);
+  }
+  return Math.max(8, Math.round(base));
+}
+
+/** 计算乘区一：天赋本源区（武魂品质、双生三生底蕴、血脉品阶×浓度×觉醒、战斗气运词条） */
+function calcOriginMultiplier(p, details) {
+  let sum = 0;
+  const isBeastOnly = !isNum(p && p.魂力等级) && isNum(p && p.修为年限);
+  const souls = entriesOf(p && p.武魂).filter(([, w]) => w && w.形态 !== '血脉');
+  const bloodRings = entriesOf(p && p.武魂).filter(([, w]) => w && w.形态 === '血脉');
+
+  if (souls.length) {
+    const cur = activeSoul(p) || souls[0][1];
+    const qg = SOUL_QUALITY_GAIN[cur && cur.品质] ?? 0;
+    if (qg !== 0) {
+      sum += qg;
+      details.push(`${cur.品质}武魂 ${qg > 0 ? '+' : ''}${Math.round(qg * 100)}%`);
+    }
+    if (souls.length >= 2) {
+      let extra = souls.length >= 3 ? 0.22 : 0.12;
+      const subRings = souls.filter(([, w]) => w !== cur).reduce((n, [, w]) => n + ((w && w.魂环 && w.魂环.length) || 0), 0);
+      if (subRings > 0) extra += Math.min(0.14, subRings * 0.015);
+      sum += extra;
+      details.push(`${souls.length >= 3 ? '三生' : '双生'}武魂底蕴 +${Math.round(extra * 100)}%`);
+    }
+  }
+  if (isNum(p && p.先天魂力) && p.先天魂力 >= 10) {
+    const inn = p.先天魂力 >= 20 ? 0.12 : 0.05;
+    sum += inn;
+  }
+
+  // 血脉（主血脉全额，其余副血脉折半；纯魂兽扣除自身年限已含的常规血脉底数防双算）
+  const bList = entriesOf(p && p.血脉).map(([bn, b]) => {
+    const tier = (b && b.品阶) || (typeof bloodTier === 'function' && b ? bloodTier(b.源位, b.浓度) : '凡血');
+    const baseG = BLOOD_TIER_GAIN[tier] || 0.04;
+    const pur = clampN(isNum(b && b.浓度) ? b.浓度 : 60, 0, 100);
+    const cap = Math.max(1, isNum(b && b.觉醒上限) && b.觉醒上限 > 0 ? b.觉醒上限 : 9);
+    const wake = clampN(isNum(b && b.觉醒层) ? b.觉醒层 : 0, 0, cap);
+    const g = baseG * (0.55 + 0.45 * (pur / 100)) * (0.55 + 0.45 * (wake / cap));
+    return { bn, tier, g };
+  }).sort((a, b) => b.g - a.g);
+
+  if (bList.length) {
+    let bg = bList[0].g + bList.slice(1).reduce((acc, x) => acc + x.g * 0.45, 0);
+    if (isBeastOnly) bg = Math.max(0, bg - beastExpectedBloodGain(p.修为年限, p.凶兽));
+    bg = softGain(bg, 1.0, 0.5);
+    if (bg >= 0.02) {
+      sum += bg;
+      details.push(`${bList[0].bn}（${bList[0].tier}）+${Math.round(bg * 100)}%`);
+    }
+  }
+  // 金龙王/血脉魂环额外气血威能
+  let brCount = 0;
+  for (const [, bw] of bloodRings) brCount += ((bw && bw.魂环) || []).length;
+  if (brCount > 0) {
+    const brg = Math.min(0.64, brCount * 0.07);
+    sum += brg;
+    details.push(`血脉魂环×${brCount} +${Math.round(brg * 100)}%`);
+  }
+
+  // 战斗相关气运词条（仅主角有，受控上限）
+  if (p && p.气运 && isObj(p.气运.词条)) {
+    let lg = 0;
+    for (const [, e] of entriesOf(p.气运.词条)) {
+      if (!e || e.状态 !== '生效') continue;
+      if (e.品阶 === '厄' || e.品阶 === '绝') {
+        if (/虚弱|重伤|反噬|体弱|折损/u.test(e.代价 || e.效果 || '')) lg += LUCK_COMBAT_TIER[e.品阶] || -0.08;
+      } else if (e.类别 === '体质' || e.类别 === '血脉' || LUCK_COMBAT_RE.test(e.效果 || '')) {
+        lg += LUCK_COMBAT_TIER[e.品阶] || 0.04;
+      }
+    }
+    lg = clampN(lg, -0.25, 0.55);
+    if (Math.abs(lg) >= 0.02) {
+      sum += lg;
+      details.push(`气运命格 ${lg > 0 ? '+' : ''}${Math.round(lg * 100)}%`);
+    }
+  }
+
+  return Math.max(0.55, Math.round((1 + softGain(sum, 0.85, 0.40)) * 1000) / 1000);
+}
+
+/** 计算乘区二：修为构筑区（魂环年限偏离［未填环NPC按标准配环兜底］、六部位+外附魂骨、魂核形态、有意识魂灵、精神力越阶、功法与自创魂技） */
+function calcBuildMultiplier(p, part, details) {
+  let sum = 0;
+  const isBeastOnly = !isNum(p && p.魂力等级) && isNum(p && p.修为年限);
+  const w = activeSoul(p);
+
+  // 2.1 魂环配置偏离（未记魂环的环位偏离记 0 = 默认享受标准最佳配环，NPC 简档绝不亏模）
+  if (w && Array.isArray(w.魂环) && w.魂环.length) {
+    let rg = 0;
+    w.魂环.forEach((r, idx) => {
+      if (!r) return;
+      if (r.神级) { rg += 0.20; return; }
+      const y = isNum(r.年限) ? r.年限 : null;
+      if (y != null && y >= 1000000) { rg += 0.34; return; }
+      if (r.凶兽 || (y != null && y >= 200000)) {
+        const yy = Math.max(200000, y || 200000);
+        rg += 0.18 + 0.07 * Math.log10(yy / 100000);
+        return;
+      }
+      if (y != null && y >= 100000) {
+        const gl = Math.max(1, Math.floor(y / 100000));
+        rg += 0.13 + 0.025 * (gl - 1);
+        return;
+      }
+      if (y != null && y > 0 && idx < STD_RING_YEARS.length) {
+        const std = STD_RING_YEARS[idx];
+        rg += clampN(0.055 * Math.log10(Math.max(10, y) / std), -0.05, 0.13);
+      }
+    });
+    rg = softGain(rg, 0.85, 0.5);
+    if (Math.abs(rg) >= 0.03) {
+      sum += rg;
+      details.push(`魂环配置 ${rg > 0 ? '+' : ''}${Math.round(rg * 100)}%`);
+    }
+  }
+
+  // 2.2 魂骨总成（躯干 > 外附 > 头 > 右臂 > 左臂 > 双腿 + 六件套共鸣）
+  const bones = entriesOf(p && p.魂骨);
+  if (bones.length) {
+    let bg = 0, mainSlots = 0;
+    for (const [slot, b] of bones) {
+      if (!b) continue;
+      const wt = BONE_SLOT_WEIGHT[slot] || 1.0;
+      if (slot !== '外附' && BONE_SLOT_WEIGHT[slot]) mainSlots += 1;
+      const y = isNum(b.年限) ? b.年限 : 10000;
+      let unit = 0.055;
+      if (y >= 1000000) unit = 0.26;
+      else if (y >= 200000) unit = 0.18 + 0.04 * Math.log10(y / 200000);
+      else if (y >= 100000) unit = 0.13;
+      else if (y >= 50000) unit = 0.085;
+      else if (y >= 10000) unit = 0.055;
+      else unit = 0.03;
+      bg += unit * wt;
+    }
+    if (mainSlots >= 6) bg += 0.30; // 全身六魂骨共鸣
+    bg = softGain(bg, 0.80, 0.5);
+    if (bg >= 0.02) {
+      sum += bg;
+      details.push(`魂骨×${bones.length}${mainSlots >= 6 ? '（满套共鸣）' : ''} +${Math.round(bg * 100)}%`);
+    }
+  }
+
+  // 2.3 魂核形态（开裂/受损/封印反扣；高阶凶兽基准已含 1 颗本命兽核）
+  const cores = Array.isArray(p && p.魂核) ? p.魂核 : [];
+  if (cores.length) {
+    let cg = 0;
+    for (const c of cores) {
+      if (!c) continue;
+      if (c.阶段 === '凝成') cg += CORE_FORM_GAIN[c.形态] || 0.12;
+      else if (c.阶段 === '雏形') cg += 0.04;
+      else if (c.阶段 === '开裂') cg -= 0.16;
+      else if (c.阶段 === '受损') cg -= 0.10;
+      else if (c.阶段 === '封印') cg -= 0.06;
+    }
+    if (isBeastOnly && p.修为年限 >= 100000 && cg > 0) cg = Math.max(0, cg - 0.16);
+    cg = clampN(cg, -0.35, 0.72);
+    if (Math.abs(cg) >= 0.03) {
+      sum += cg;
+      details.push(`魂核×${cores.length} ${cg > 0 ? '+' : ''}${Math.round(cg * 100)}%`);
+    }
+  }
+
+  // 2.4 有意识高阶魂灵助战
+  let spg = 0;
+  for (const [, sw] of entriesOf(p && p.武魂)) {
+    for (const [, sp] of entriesOf(sw && sw.魂灵)) {
+      if (!sp || sp.状态 !== '正常' || sp.有意识 === false) continue;
+      const y = isNum(sp.年限) ? sp.年限 : 0;
+      if (y >= 1000000) spg += 0.14;
+      else if (sp.凶兽 || y >= 200000) spg += 0.10;
+      else if (y >= 100000) spg += 0.06;
+      else if (y >= 10000) spg += 0.025;
+    }
+  }
+  spg = Math.min(0.38, spg);
+  if (spg >= 0.03) {
+    sum += spg;
+    details.push(`魂灵协同 +${Math.round(spg * 100)}%`);
+  }
+
+  // 2.5 精神力境界越阶与提前修出神识
+  const sp = (p && p.精神力) || {};
+  const L = isNum(p && p.魂力等级) ? p.魂力等级 : isBeastOnly ? Math.min(99, realmLvOfPower(beastBasePower(p.修为年限, p.凶兽))) : 0;
+  if (sp.神识 && !isTrueGod(p) && L < 100) {
+    sum += 0.45;
+    details.push('凡身修出神识 +45%');
+  } else if (isNum(sp.点数) && L > 0 && L < 100) {
+    const curRealm = SPIRIT_REALMS.indexOf(spiritRealm(sp.点数, part));
+    const expRealm = L < 20 ? 0 : L < 45 ? 1 : L < 70 ? 2 : L < 88 ? 3 : L < 98 ? 4 : 5;
+    const diff = curRealm - expRealm;
+    if (diff > 0) {
+      const sg = Math.min(0.32, diff * 0.11);
+      sum += sg;
+      details.push(`精神越阶（${SPIRIT_REALMS[curRealm]}）+${Math.round(sg * 100)}%`);
+    }
+  }
+
+  // 2.6 功法与自创魂技（取最高前 3 招熟练度 + 运转功法）
+  let artG = 0;
+  for (const [, a] of entriesOf(p && p.功法)) {
+    if (!a || (a.功法标签 && a.功法标签.运转中 === false)) continue;
+    const txt = `${a.熟练度 || ''} ${a.层数 || ''}`;
+    if (/圆满|浩瀚|大成|入微|第九|第八|第七|极境/u.test(txt)) artG += 0.08;
+    else if (/精通|小成|第六|第五|第四|芥子/u.test(txt)) artG += 0.05;
+    else artG += 0.025;
+  }
+  artG = Math.min(0.24, artG);
+
+  const moveScores = entriesOf(p && p.自创魂技).map(([, m]) => {
+    const prof = String((m && m.熟练度) || '');
+    for (const [k, v] of Object.entries(SELF_SKILL_GAIN)) if (prof.includes(k)) return v;
+    return 0.05;
+  }).sort((a, b) => b - a);
+  const moveG = Math.min(0.42, moveScores.slice(0, 3).reduce((a, b) => a + b, 0));
+  if (artG + moveG >= 0.03) {
+    sum += artG + moveG;
+    details.push(`功法与自创绝学 +${Math.round((artG + moveG) * 100)}%`);
+  }
+
+  return Math.max(0.60, Math.round((1 + softGain(sum, 0.90, 0.32)) * 1000) / 1000);
+}
+
+/** 穿戴斗铠独立乘数（含字数衰减、核心部件与契合度） */
+function calcArmorMul(armor, refLv) {
+  if (!armor || armor.状态 !== '穿戴中') return 1;
+  const w = clampN(Math.round(Number(armor.字数) || 1), 1, 6);
+  const fullMul = linInterp(ARMOR_MUL_PTS[w], Math.max(10, refLv));
+  const gain = Math.max(0, fullMul - 1);
+  const coreK = /核心/u.test(armor.形态 || '') ? 0.6 : 1;
+  const fitK = isNum(armor.契合度) ? clampN(0.5 + 0.5 * (clampN(armor.契合度, 0, 100) / 100), 0.5, 1) : 1;
+  return 1 + gain * coreK * fitK;
+}
+
+/** 整理枚举化与自动生效状态（封死 AI 手写 +999 超模加成） */
+const MANUAL_BUFF_MAP = Object.freeze({
+  小幅增幅: 0.15, 辅助增幅: 0.30, 秘法爆发: 0.35, 炸环死战: 0.75,
+});
+const MANUAL_DEBUFF_MAP = Object.freeze({
+  小幅受制: 0.15, 重创受制: 0.35, 法则封禁: 0.60,
+});
+
+function manualEffectRate(name, e) {
+  if (!e || e.自动) return 0;
+  const label = `${name || ''} ${e.档位 || ''} ${e.来源 || ''}`;
+  if (e.类型 === '限制') {
+    if (e.档位 && MANUAL_DEBUFF_MAP[e.档位]) return -MANUAL_DEBUFF_MAP[e.档位];
+    if (/封禁|封印|禁锢/u.test(label)) return -0.55;
+    if (/重伤|重创|反噬/u.test(label)) return -0.35;
+    const raw = Math.abs(Number(e.数值) || 0);
+    return -clampN(raw > 1 ? raw / 100 : raw || 0.15, 0.05, 0.65);
+  }
+  if (e.类型 === '加成') {
+    if (/炸环/u.test(label)) return 0.75;
+    if (e.档位 && MANUAL_BUFF_MAP[e.档位]) return Math.min(0.35, MANUAL_BUFF_MAP[e.档位]);
+    const raw = Number(e.数值) || 0;
+    // 旧式写 +5/+10 转为温和比例，严禁超过 +35%
+    const rate = raw > 1 ? Math.min(0.35, raw * 0.025) : raw;
+    return clampN(rate, 0, 0.35);
+  }
+  return 0;
+}
+
+/** 计算单人完整战力面板（常态战力、实战战力、折算境界、乘区拆解与超神器凡人负荷；双人融合技在 finishRoot 二次合算） */
+function calcPersonPower(p, part) {
+  const details = [];
+  const base = calcBasePower(p, part);
+  const mOrigin = calcOriginMultiplier(p, details);
+  const mBuild = calcBuildMultiplier(p, part, details);
+  const normal = Math.max(5, Math.round(base * mOrigin * mBuild));
+  const refLv = realmLvOfPower(normal);
+
+  // 乘区三：临场武装与状态折损
+  let stateAdd = 0;
+  let armorMul = 1;
+  let mechFloor = 0;
+  const g = (p && p.装备) || {};
+
+  // 武魂真身展开
+  for (const [wn, w] of entriesOf(p && p.武魂)) {
+    if (w && w.武魂真身 === '展开中') {
+      const avatarG = w.品质 === '超神级' ? 0.48 : w.品质 === '神级' ? 0.40 : 0.32;
+      stateAdd += avatarG;
+      details.push(`${wn}真身展开 +${Math.round(avatarG * 100)}%`);
+      break;
+    }
+  }
+
+  // 领域展开
+  for (const [dn, d] of entriesOf(p && p.领域)) {
+    if (!d || d.状态 !== '展开中') continue;
+    const pct = clampN(Number(d.加成百分比) || 0, 0, 200);
+    const dg = (d.层次 === '神级' ? 0.60 : 0.22) + (pct / 100) * 0.35;
+    stateAdd += dg;
+    details.push(`${dn}展开 +${Math.round(dg * 100)}%`);
+  }
+
+  // 斗铠与机甲（支持双甲流协同）
+  if (g.斗铠 && g.斗铠.状态 === '穿戴中') {
+    armorMul = calcArmorMul(g.斗铠, refLv);
+    if (armorMul > 1.01) details.push(`穿戴${cnSmall(g.斗铠.字数)}字斗铠 ×${armorMul.toFixed(2)}`);
+  }
+  if (g.机甲 && /驾驶|出战|启动|启用|作战/u.test(g.机甲.状态 || '')) {
+    mechFloor = MECH_POWER_FLOOR[g.机甲.颜色] || 0;
+  }
+
+  // 神器与超神器（取当前装备中增幅最高的一件；凡人低亲和催动超神器产生反噬负荷）
+  let bestArt = null;
+  let superBacklash = null;
+  for (const [an, art] of entriesOf(p && p.神途 && p.神途.神器)) {
+    if (!art || art.装备中 === false) continue;
+    const tier = inferArtifactTier(an, art.品级, art.说明);
+    const aff = clampN(isNum(art.亲和度) ? art.亲和度 : 50, 0, 100);
+    const affK = 0.35 + 0.65 * (aff / 100);
+    const ag = (ARTIFACT_GAIN[tier] || 0.5) * affK;
+    if (!bestArt || ag > bestArt.ag) bestArt = { an, tier, aff, ag };
+  }
+  if (bestArt) {
+    stateAdd += bestArt.ag;
+    details.push(`手持${bestArt.tier}「${bestArt.an}」+${Math.round(bestArt.ag * 100)}%`);
+    if (bestArt.tier === '超神器' && lifeTierOf(p, part) === 0 && bestArt.aff < 80) {
+      const hpCost = Math.max(5, Math.round((80 - bestArt.aff) * 0.35));
+      superBacklash = { 神器: bestArt.an, 亲和度: bestArt.aff, 每轮扣气血: hpCost, 说明: `凡身低亲和（${bestArt.aff}%）强催超神器，每回合反噬气血 ${hpCost}%` };
+    }
+  }
+
+  // 手写临场生效状态（严格受控）
+  let manualBuff = 0, manualDebuff = 0;
+  for (const [en, ef] of entriesOf(p && p.生效状态)) {
+    const r = manualEffectRate(en, ef);
+    if (r > 0) manualBuff = Math.max(manualBuff, r);
+    else if (r < 0) manualDebuff += -r;
+  }
+  stateAdd += manualBuff;
+
+  let combat = normal * armorMul * (1 + stateAdd);
+  if (mechFloor > 0) {
+    if (armorMul > 1.01) combat = Math.max(combat, mechFloor) * 1.18; // 双甲流协同
+    else combat = Math.max(combat, mechFloor);
+  }
+
+  // 伤势、气血、魂力枯竭与受限折损
+  let penaltyMul = Math.max(0.25, 1 - Math.min(0.75, manualDebuff));
+  const res = (p && p.资源) || {};
+  const hp = isNum(res.投影气血) ? res.投影气血 : isNum(res.气血) ? res.气血 : 100;
+  const wounds = Array.isArray(p && p.伤势) ? p.伤势.join(' ') : '';
+  if (hp <= 0 || /濒死/u.test(wounds)) penaltyMul *= 0.25;
+  else if (hp <= 20 || /重伤|经脉寸断|本源重创/u.test(wounds)) penaltyMul *= 0.58;
+  else if (hp < 50) penaltyMul *= 0.85;
+
+  if (isNum(res.魂力) && res.魂力 <= 0) {
+    penaltyMul *= 0.24; // 魂力枯竭无法动用魂技与领域
+    details.push('魂力枯竭 ×0.24');
+  }
+  combat = Math.max(1, Math.round(combat * penaltyMul));
+
+  return {
+    常态: normal,
+    实战: combat,
+    常态文本: fmtPower(normal),
+    实战文本: fmtPower(combat),
+    折算阶数: realmLvOfPower(combat),
+    折算境界: realmTextOfPower(combat, part),
+    乘区: {
+      基准: base,
+      本源: mOrigin,
+      构筑: mBuild,
+      状态: Math.round((combat / Math.max(1, normal)) * 100) / 100,
+      明细: details.slice(0, 8),
+    },
+    超神器负荷: superBacklash,
+  };
+}
+
+/** 武魂融合技施展合算：双人（或自体双神王血脉）合并实战战力 × 融合倍率（如九彩神龙变直入百亿级） */
+function applyActiveFusions(root, part) {
+  if (!root || !root.主角) return;
+  const allPeople = { [root.主角.姓名 || '主角']: root.主角, ...(root.人物 || {}) };
+  const applyOne = (who) => {
+    if (!who || !who.战力) return;
+    for (const [fn, fu] of entriesOf(who.融合技)) {
+      if (!fu || fu.状态 !== '施展中') continue;
+      const tier = inferFusionTier(fn, fu.品级, fu.效果);
+      const fit = clampN(isNum(fu.契合度) ? fu.契合度 : 80, 0, 100);
+      const mul = (FUSION_TIER_MUL[tier] || 1.8) * (0.6 + 0.4 * (fit / 100));
+      let partnerSum = 0;
+      const partners = Array.isArray(fu.搭档) ? fu.搭档 : [];
+      for (const pn of partners) {
+        const partner = allPeople[pn];
+        if (partner && partner !== who && partner.战力) partnerSum += partner.战力.实战;
+      }
+      const fused = Math.round((who.战力.实战 + partnerSum) * mul);
+      if (fused > who.战力.实战) {
+        who.战力.实战 = fused;
+        who.战力.实战文本 = fmtPower(fused);
+        who.战力.折算阶数 = realmLvOfPower(fused);
+        who.战力.折算境界 = realmTextOfPower(fused, part);
+        who.战力.乘区.状态 = Math.round((fused / Math.max(1, who.战力.常态)) * 100) / 100;
+        who.战力.乘区.明细 = [`武魂融合技「${fn}」（${tier}·×${mul.toFixed(1)}）`, ...who.战力.乘区.明细].slice(0, 8);
+      }
+      break;
+    }
+  };
+  applyOne(root.主角);
+  for (const [, npc] of entriesOf(root.人物)) applyOne(npc);
+}
+
+// ───────── 3. 战力比值对比与 2d10 对抗骰检定引擎 ─────────
+function comparePower(heroPower, foePower) {
+  const hp = Math.max(1, Number(heroPower) || 1);
+  const fp = Math.max(1, Number(foePower) || 1);
+  const ratio = hp / fp;
+  const logR = Math.log10(ratio);
+  const deltaP = clampN(Math.round(8 * logR), -24, 24);
+  const fmtRatio = ratio >= 100 ? Math.round(ratio) + 'x' : ratio >= 10 ? ratio.toFixed(1) + 'x' : ratio.toFixed(2) + 'x';
+  let 局面;
+  if (ratio >= 30) 局面 = '绝对碾压';
+  else if (ratio >= 10) 局面 = '碾压';
+  else if (ratio >= 3.2) 局面 = '稳压';
+  else if (ratio >= 1.5) 局面 = '占优';
+  else if (ratio > 0.66) 局面 = '旗鼓相当';
+  else if (ratio > 0.31) 局面 = '略处下风';
+  else if (ratio > 0.10) 局面 = '遭敌压制';
+  else if (ratio > 0.033) 局面 = '遭敌碾压';
+  else 局面 = '绝境天堑';
+
+  const 强方 = ratio > 1.25 ? '主角' : ratio < 0.8 ? '对方' : '相当';
+  const 脱身模式 = deltaP <= -12;
+  const invText = ratio >= 1 ? `主角实战约为对方的 ${fmtRatio}` : `对方实战约为主角的 ${(1 / ratio >= 100 ? Math.round(1 / ratio) : (1 / ratio).toFixed(1))} 倍`;
+  return {
+    倍率: Math.round(ratio * 100) / 100,
+    倍率文本: fmtRatio,
+    局面,
+    强方,
+    骰点修正: deltaP,
+    脱身模式,
+    说明: `${invText}（对抗骰战力修正 ${deltaP >= 0 ? '+' + deltaP : deltaP}）`,
+  };
+}
+
+// 属性克制与极致属性压制（纯代码核查，不靠 AI 自报）
+const COUNTER_PAIRS = Object.freeze([
+  [/光明|神圣|太阳|圣光/u, /黑暗|邪恶|死灵|怨灵|深渊|鬼/u],
+  [/冰|寒|雪/u, /火|炎|炽/u],
+  [/至阳|纯阳|烈阳/u, /至阴|极阴|幽冥/u],
+  [/生命|创生/u, /死亡|寂灭|毁灭/u],
+  [/雷|雷霆|天雷/u, /邪|阴魂|死灵/u],
+]);
+
+function extractSoulAttrs(p) {
+  const normal = [], ultimate = [];
+  for (const [, w] of entriesOf(p && p.武魂)) {
+    for (const a of (w && w.属性) || []) {
+      if (!a || !a.名称) continue;
+      normal.push(a.名称);
+      if (a.极致) ultimate.push(a.名称);
+    }
+  }
+  return { normal, ultimate };
+}
+
+function calcAttrMod(hero, foe) {
+  const ha = extractSoulAttrs(hero), fa = extractSoulAttrs(foe);
+  let mod = 0;
+  const notes = [];
+  // 极致属性对同属性非极致压制 (+2 / -2)
+  for (const u of ha.ultimate) {
+    if (fa.normal.includes(u) && !fa.ultimate.includes(u)) { mod += 2; notes.push(`极致之${u}压制同属性 +2`); break; }
+  }
+  for (const u of fa.ultimate) {
+    if (ha.normal.includes(u) && !ha.ultimate.includes(u)) { mod -= 2; notes.push(`受敌极致之${u}压制 -2`); break; }
+  }
+  // 属性相克（极致克普通得 +2，普通互克不白赚除非单向高纯度）
+  for (const [rA, rB] of COUNTER_PAIRS) {
+    const hUltA = ha.ultimate.some((x) => rA.test(x)), fHasB = fa.normal.some((x) => rB.test(x)), fUltB = fa.ultimate.some((x) => rB.test(x));
+    const hUltB = ha.ultimate.some((x) => rB.test(x)), fHasA = fa.normal.some((x) => rA.test(x)), fUltA = fa.ultimate.some((x) => rA.test(x));
+    if ((hUltA && fHasB && !fUltB) || (hUltB && fHasA && !fUltA)) { mod += 2; notes.push('极致属性克制 +2'); break; }
+    if ((fUltA && ha.normal.some((x) => rB.test(x)) && !hUltB) || (fUltB && ha.normal.some((x) => rA.test(x)) && !hUltA)) { mod -= 2; notes.push('遭敌极致属性克制 -2'); break; }
+  }
+  return { mod: clampN(mod, -3, 3), notes };
+}
+
+/** 检查主角是否满足唐门四绝（观音有泪满威能前置） */
+function hasTangFourArts(hero) {
+  const arts = Object.keys((hero && hero.功法) || {}).join(' ');
+  let hit = 0;
+  for (const re of [/玄天功/u, /紫极魔瞳/u, /鬼影迷踪/u, /玄玉手|控鹤擒龙/u]) if (re.test(arts)) hit += 1;
+  return hit >= 3;
+}
+
+/** 识别主角本轮是否可用并动用了定装炮弹或绝世暗器（必须核验库存真实存在！） */
+function resolveDisposableWeapon(stat, tacticWeaponName, userText) {
+  const h = (stat && stat.主角) || {};
+  const shells = (h.装备 && h.装备.定装炮弹) || {};
+  const bag = (stat && stat.行囊) || {};
+  const query = `${tacticWeaponName || ''} ${userText || ''}`.trim();
+  if (!query) return null;
+
+  // 1. 先核对定装魂导炮弹库存
+  for (const [sn, sh] of entriesOf(shells)) {
+    if (!sh || !(sh.数量 > 0)) continue;
+    if ((tacticWeaponName && tacticWeaponName === sn) || (sn.length >= 2 && query.includes(sn))) {
+      const lv = clampN(Math.round(Number(sh.等级) || 1), 1, 12);
+      return {
+        类别: '定装炮弹', 名称: sn, 等级: lv, 峰值: SHELL_PEAK_POWER[lv] || 1000,
+        法则破防: lv >= 12, 耗空魂力: false, 库存路径: '定装炮弹', 说明: `${lv}级定装魂导炮弹单发峰值 ${fmtPower(SHELL_PEAK_POWER[lv] || 1000)}`,
+      };
+    }
+  }
+  // 2. 再核对行囊里的唐门绝世暗器/一次性重宝
+  for (const hw of HIDDEN_WEAPONS) {
+    if (!hw.匹配.test(query)) continue;
+    const bagHit = entriesOf(bag).find(([bn, it]) => it && it.数量 > 0 && hw.匹配.test(bn));
+    if (!bagHit) continue;
+    let peak = hw.峰值;
+    let canPierce = hw.法则破防;
+    if (hw.需四绝 && !hasTangFourArts(h)) {
+      peak = Math.round(peak * 0.15);
+      canPierce = false;
+    }
+    return {
+      类别: '绝世暗器', 名称: bagHit[0], 峰值: peak, 法则破防: canPierce, 耗空魂力: hw.耗空魂力,
+      库存路径: '行囊', 说明: hw.说明 + (hw.需四绝 && !canPierce ? '（未修成唐门四绝，未能触发无视防御极境）' : ''),
+    };
+  }
+  return null;
+}
+
+const TERRAIN_MOD = Object.freeze({ 主场大优: 2, 小有地利: 1, 中立: 0, 地形不利: -1, 绝地受制: -2 });
+const INIT_MOD = Object.freeze({ 偷袭得手: 2, 抢占先机: 1, 正常交锋: 0, 仓促遇袭: -2, 中伏受制: -3 });
+const FOE_STATE_MOD = Object.freeze({ 正常: 0, 轻敌大意: 2, 分心受制: 2, 死战狂暴: -1 });
+const TACTIC_META = Object.freeze({
+  常规交锋: { mod: 0, atkScale: 1, defScale: 1, label: '常规交锋' },
+  全力强攻: { mod: 1, atkScale: 1.25, defScale: 1.25, label: '全力强攻（敌我伤损放大，魂力消耗加倍）' },
+  游斗蓄势: { mod: 0, atkScale: 0.5, defScale: 0.55, poiseNext: 2, label: '游斗蓄势（本回合伤损减半，下回合蓄势 +2）' },
+  死守硬抗: { mod: 1, atkScale: 0.2, defScale: 0.45, label: '死守硬抗（放弃强攻，大幅压低自身伤损）' },
+  底牌杀器: { mod: 1, atkScale: 1.35, defScale: 1.1, label: '底牌杀器（倾力一击）' },
+  强行突围: { mod: 0, atkScale: 0, defScale: 0.7, escape: true, label: '强行突围（专掷脱离战场检定）' },
+});
+
+function roll2d10(rand = Math.random) {
+  const d1 = 1 + Math.floor(rand() * 10);
+  const d2 = 1 + Math.floor(rand() * 10);
+  const crit = d1 === 10 && d2 === 10 ? 2 : d1 === 1 && d2 === 1 ? -2 : 0;
+  return { d1, d2, sum: d1 + d2, crit, total: d1 + d2 + crit };
+}
+
+/** 真随机生成《本轮战斗裁决单》（核心函数：发给 AI 前锁定，事后由 guardBattle 逐项执法） */
+function rollBattleVerdict(stat, opts = {}) {
+  const rand = typeof opts.rand === 'function' ? opts.rand : Math.random;
+  const userText = String(opts.userText || '');
+  const part = (stat && stat.时空 && stat.时空.当前部) || '斗1';
+  const H = (stat && stat.主角) || {};
+  const B = (stat && stat.战斗) || {};
+  const heroP = (H.战力 && H.战力.实战) || calcPersonPower(H, part).实战;
+
+  // 确定主目标对手（已在 战斗.对手 中，或突发袭击命中在场/已建档 NPC）
+  let oppName = opts.targetName || null;
+  let oppObj = null;
+  let linkedNpc = null;
+  const oppEntries = entriesOf(B.对手);
+  if (B.交战中 && oppEntries.length) {
+    const picked = (B.战术 && B.战术.目标 && B.对手[B.战术.目标]) ? [B.战术.目标, B.对手[B.战术.目标]]
+      : oppEntries.slice().sort((a, b) => ((b[1].战力 && b[1].战力.实战) || 0) - ((a[1].战力 && a[1].战力.实战) || 0))[0];
+    [oppName, oppObj] = picked;
+    linkedNpc = oppObj && oppObj.档案 && stat.人物 ? stat.人物[oppObj.档案] : null;
+  } else if (opts.ambushNpc && stat && stat.人物 && stat.人物[opts.ambushNpc]) {
+    oppName = opts.ambushNpc;
+    linkedNpc = stat.人物[oppName];
+  }
+
+  // 遭遇未知野怪/未建档对手：立档拦截门（严禁首轮无档案直接秒杀，除非明确为低阶杂鱼）
+  if (!oppObj && !linkedNpc) {
+    if (!opts.encounterUnknown) return null;
+    return {
+      模式: '遭遇立档',
+      回合: 1,
+      我方名: H.姓名 || '主角',
+      敌方名: '新遭遇对手',
+      我方战力: heroP,
+      敌方战力: null,
+      倍率文本: '待建档',
+      战术: '遭遇试探',
+      我方骰: null,
+      敌方骰: null,
+      修正明细: ['新敌尚未建档：首轮仅准亮出敌方配置并写入 /战斗/对手，严禁首轮直接击杀或分出终局胜负'],
+      净胜点: 0,
+      档位: '遭遇对峙',
+      敌方扣血: [0, 12],
+      我方扣血: [0, 12],
+      允许击杀: false,
+      允许收战: false,
+      玩家越权降级: !!opts.godModding,
+      使用杀器: null,
+      拦截: [],
+    };
+  }
+
+  const foeProfile = linkedNpc || oppObj;
+  const foeP = (oppObj && oppObj.战力 && oppObj.战力.实战)
+    || (linkedNpc && linkedNpc.战力 && linkedNpc.战力.实战)
+    || calcPersonPower(foeProfile, part).实战;
+
+  // 碾压低两阶以上的蝼蚁（>= 50 倍且非神级对手）：免掷骰直接放行摧枯拉朽
+  if (heroP / Math.max(1, foeP) >= 50 && lifeTierOf(foeProfile, part) === 0) {
+    return {
+      模式: '碾压清场',
+      回合: (Number(B.回合) || 0) + 1,
+      我方名: H.姓名 || '主角',
+      敌方名: oppName,
+      我方战力: heroP,
+      敌方战力: foeP,
+      倍率文本: comparePower(heroP, foeP).倍率文本,
+      战术: '碾压出手',
+      我方骰: null,
+      敌方骰: null,
+      修正明细: [`实战战力碾压超 50 倍（${fmtPower(heroP)} vs ${fmtPower(foeP)}），免检定一合制敌`],
+      净胜点: 20,
+      档位: '摧枯拉朽',
+      敌方扣血: [50, 100],
+      我方扣血: [0, 0],
+      允许击杀: true,
+      允许收战: true,
+      玩家越权降级: false,
+      使用杀器: null,
+      拦截: [],
+    };
+  }
+
+  const tacKey = (B.战术 && TACTIC_META[B.战术.指令]) ? B.战术.指令 : (opts.forceEscape ? '强行突围' : '常规交锋');
+  const tac = TACTIC_META[tacKey];
+  const weapon = resolveDisposableWeapon(stat, B.战术 && B.战术.杀器, userText);
+  const effHeroP = weapon ? Math.max(heroP, weapon.峰值) : heroP;
+
+  const cmp = comparePower(effHeroP, foeP);
+  const mods = [];
+  let myMod = 0;
+
+  // 1. 战力对数修正 ΔP
+  mods.push(`战力比 ${cmp.倍率文本}（ΔP ${cmp.骰点修正 >= 0 ? '+' + cmp.骰点修正 : cmp.骰点修正}）`);
+  if (weapon) mods.push(`动用${weapon.类别}「${weapon.名称}」（峰值 ${fmtPower(weapon.峰值)}）`);
+
+  // 2. 脚本确定性态势：血脉压制/威压、属性/极致克制、参战人数围攻、做减求空空度、游斗蓄势、战术修正
+  const press = oppObj && oppObj.血脉压制;
+  if (press && press.方向) {
+    const pm = press.威压 ? 1 : Math.min(3, Math.max(1, press.阶差 || 1));
+    if (press.方向 === '我压彼') { myMod += pm; mods.push(`血脉${press.威压 ? '威压' : '压制'} +${pm}`); }
+    else { myMod -= pm; mods.push(`受敌血脉${press.威压 ? '威压' : '压制'} -${pm}`); }
+  }
+  const attr = calcAttrMod(H, foeProfile);
+  if (attr.mod !== 0) { myMod += attr.mod; mods.push(...attr.notes); }
+
+  const allyCnt = 1 + (Array.isArray(B.我方) ? B.我方.filter((n) => n && n !== H.姓名).length : 0);
+  const foeCnt = Math.max(1, oppEntries.length);
+  if (allyCnt > foeCnt) { const m = Math.min(3, allyCnt - foeCnt); myMod += m; mods.push(`我方${allyCnt}打${foeCnt}合击 +${m}`); }
+  else if (foeCnt > allyCnt) { const m = Math.min(3, foeCnt - allyCnt); myMod -= m; mods.push(`以${allyCnt}敌${foeCnt}受围 -${m}`); }
+
+  if (stat && stat.叙事核心 && stat.叙事核心.核心 === '做减求空' && isNum(stat.叙事核心.空度) && stat.叙事核心.空度 >= 25) {
+    const km = Math.min(3, Math.floor(stat.叙事核心.空度 / 30));
+    if (km > 0) { myMod += km; mods.push(`做减求空·澄明破绽 +${km}`); }
+  }
+  if (isNum(B.蓄势) && B.蓄势 > 0) {
+    const poise = clampN(B.蓄势, 0, 4);
+    myMod += poise;
+    mods.push(`上回合游斗蓄势 +${poise}`);
+  }
+  if (tac.mod !== 0) { myMod += tac.mod; mods.push(`${tacKey} +${tac.mod}`); }
+
+  // 3. 受控剧情态势枚举（AI 仅能选档位，绝不能填数字；先手仅第 1 回合有效）
+  const sit = B.态势 || {};
+  const roundNo = (Number(B.回合) || 0) + 1;
+  const terM = TERRAIN_MOD[sit.地利] || 0;
+  if (terM !== 0) { myMod += terM; mods.push(`地利·${sit.地利} ${terM > 0 ? '+' + terM : terM}`); }
+  if (roundNo === 1) {
+    const iniKey = opts.ambushNpc && (!sit.先手 || sit.先手 === '正常交锋') ? '抢占先机' : sit.先手;
+    const iniM = INIT_MOD[iniKey] || 0;
+    if (iniM !== 0) { myMod += iniM; mods.push(`首合先手·${iniKey} ${iniM > 0 ? '+' + iniM : iniM}`); }
+  }
+  const fsM = FOE_STATE_MOD[sit.敌方状态] || 0;
+  if (fsM !== 0) { myMod += fsM; mods.push(`敌方${sit.敌方状态} ${fsM > 0 ? '+' + fsM : fsM}`); }
+
+  const myRoll = roll2d10(rand);
+  const foeRoll = roll2d10(rand);
+
+  // 分支 A：法则破防绝世暗器（如观音有泪奇袭一级神千仞雪！）
+  if (weapon && weapon.法则破防 && cmp.骰点修正 <= -6) {
+    const spiritLv = SPIRIT_REALMS.indexOf((H.精神力 && H.精神力.境界) || '');
+    const eyeMod = (H.精神力 && H.精神力.神识 ? 4 : Math.max(0, spiritLv - 2)) + (FOE_STATE_MOD[sit.敌方状态] || 0) + (roundNo === 1 ? 2 : 0);
+    const foeGuard = lifeTierOf(foeProfile, part) >= 2 ? 6 : lifeTierOf(foeProfile, part) >= 1 ? 3 : 1;
+    const pierceNet = (myRoll.total + eyeMod) - (foeRoll.total + foeGuard);
+    mods.push(`法则破防穿透检定（精神瞳术修正 +${eyeMod} vs 敌护体警觉 +${foeGuard}）`);
+    const foeIsGod = lifeTierOf(foeProfile, part) >= 1;
+    const hit = pierceNet >= 0;
+    return {
+      模式: '法则破防',
+      回合: roundNo,
+      我方名: H.姓名 || '主角',
+      敌方名: oppName,
+      我方战力: heroP,
+      敌方战力: foeP,
+      倍率文本: cmp.倍率文本,
+      战术: `${tacKey}·${weapon.名称}`,
+      我方骰: myRoll,
+      敌方骰: foeRoll,
+      修正明细: mods,
+      净胜点: pierceNet,
+      档位: hit ? '破防重创' : '破防偏斜',
+      敌方扣血: hit ? [15, 32] : [0, 5],
+      敌方最低气血: foeIsGod ? 50 : 1, // 神躯不死性：观音有泪可洞穿重创真神，但不秒杀满血真神
+      我方扣血: hit ? [0, 20] : [15, 45],
+      允许击杀: hit && !foeIsGod,
+      允许收战: false,
+      玩家越权降级: !!opts.godModding,
+      使用杀器: weapon,
+      下轮蓄势: 0,
+      拦截: [],
+    };
+  }
+
+  // 分支 B：强行突围 或 战力悬殊超 30 倍（净差距 <= -12）锁死正面胜率 → 转为「生机/脱身检定」
+  const totalAdv = cmp.骰点修正 + myMod;
+  if (tac.escape || totalAdv <= -12) {
+    let escMod = clampN(Math.round(totalAdv * 0.25), -6, 4);
+    const activeW = activeSoul(H);
+    if (activeW && /敏攻|空间|飞行/u.test(`${activeW.系别 || ''} ${(activeW.属性 || []).map((a) => a.名称).join(' ')}`)) {
+      escMod += 2;
+      mods.push('敏攻/空间机动突围 +2');
+    }
+    if (/鬼影迷踪|瞬移|空间传送|瀚海乾坤罩|隐身/u.test(Object.keys(H.功法 || {}).join(' ') + ' ' + userText)) {
+      escMod += 2;
+      mods.push('身法秘宝掩护 +2');
+    }
+    const escNet = (myRoll.total + escMod) - foeRoll.total;
+    let tier, myLoss, canEnd;
+    if (escNet >= 2) { tier = '脱身成功'; myLoss = [0, 18]; canEnd = true; }
+    else if (escNet >= -4) { tier = '苦撑周旋'; myLoss = [12, 35]; canEnd = false; }
+    else { tier = '突围受创'; myLoss = [30, 75]; canEnd = false; }
+    if (!tac.escape) mods.push('实力悬殊超 30 倍：正面胜率锁死为 0，自动转为生机脱身检定');
+    return {
+      模式: '脱身检定',
+      回合: roundNo,
+      我方名: H.姓名 || '主角',
+      敌方名: oppName,
+      我方战力: effHeroP,
+      敌方战力: foeP,
+      倍率文本: cmp.倍率文本,
+      战术: tac.escape ? '强行突围' : '绝境周旋',
+      我方骰: myRoll,
+      敌方骰: foeRoll,
+      修正明细: mods,
+      净胜点: escNet,
+      档位: tier,
+      敌方扣血: [0, 3], // 悬殊局/逃跑局严禁反伤秒杀强敌
+      我方扣血: myLoss,
+      允许击杀: false,
+      允许收战: canEnd,
+      玩家越权降级: !!opts.godModding,
+      使用杀器: weapon,
+      下轮蓄势: 0,
+      拦截: [],
+    };
+  }
+
+  // 分支 C：常规 2d10 正面对抗裁决（受战力倍率差封顶：落后 5 倍以上就算双 10 也最多打到占优/平手，绝不越十倍秒人）
+  let net = (myRoll.total + totalAdv) - foeRoll.total;
+  if (cmp.骰点修正 <= -6) net = Math.min(net, 3);  // 差 5.6 倍以上最多均势周旋，禁止摧枯拉朽秒强敌
+  else if (cmp.骰点修正 <= -4) net = Math.min(net, 8); // 差 3.2 倍以上最多占优破防，须多回合磨血或动用杀器
+
+  let tier, foeLoss, myLoss, allowKill = false, allowEnd = false;
+  if (net >= 9) {
+    tier = '摧枯拉朽'; foeLoss = [35, 100]; myLoss = [0, 5]; allowKill = true; allowEnd = true;
+  } else if (net >= 4) {
+    tier = '占优破防'; foeLoss = [15, 35]; myLoss = [0, 10];
+  } else if (net >= -3) {
+    tier = '均势互换'; foeLoss = [5, 18]; myLoss = [5, 18];
+  } else if (net >= -8) {
+    tier = '受挫挂彩'; foeLoss = [0, 10]; myLoss = [15, 35];
+  } else {
+    tier = '溃败重创'; foeLoss = [0, 5]; myLoss = [35, 85]; allowEnd = true; // 可重伤昏迷/被俘/败退收战
+  }
+
+  const scaleRange = ([lo, hi], k) => [Math.round(lo * k), Math.min(100, Math.round(hi * k))];
+  foeLoss = scaleRange(foeLoss, tac.atkScale);
+  myLoss = scaleRange(myLoss, tac.defScale);
+
+  // 若敌方当前剩余气血扣完已 <= 0，占优破防也允许终结战斗
+  const curFoeHp = isNum(foeProfile && foeProfile.资源 && foeProfile.资源.气血) ? foeProfile.资源.气血 : 100;
+  if (curFoeHp - foeLoss[1] <= 0 && net >= 4) {
+    allowKill = lifeTierOf(foeProfile, part) <= lifeTierOf(H, part) || effHeroP >= foeP * 0.8;
+    allowEnd = true;
+  }
+
+  return {
+    模式: '正面对抗',
+    回合: roundNo,
+    我方名: H.姓名 || '主角',
+    敌方名: oppName,
+    我方战力: effHeroP,
+    敌方战力: foeP,
+    倍率文本: cmp.倍率文本,
+    战术: tacKey,
+    我方骰: myRoll,
+    敌方骰: foeRoll,
+    修正明细: mods,
+    净胜点: net,
+    档位: tier,
+    敌方扣血: foeLoss,
+    我方扣血: myLoss,
+    允许击杀: allowKill,
+    允许收战: allowEnd,
+    玩家越权降级: !!opts.godModding,
+    使用杀器: weapon,
+    下轮蓄势: tac.poiseNext ? clampN((Number(B.蓄势) || 0) + tac.poiseNext, 0, 4) : 0,
+    拦截: [],
+  };
+}
+
+/** 构造注入发前系统提示词的《本轮战斗裁决单》硬指令文本 */
+function formatVerdictPrompt(v) {
+  if (!v) return '';
+  if (v.模式 === '遭遇立档') {
+    return [
+      '<本轮战斗裁决单>',
+      '【脚本硬性拦截 · 新敌遭遇立档门】',
+      '- 检测到本轮触发了与未建档目标的冲突。由于敌方修为与配置尚未写入变量，本轮严禁直接分出胜负、严禁秒杀、严禁直接吸收魂环或魂骨！',
+      '- 本轮必须执行：① 在正文亮出对手的魂环/年限/身份，双方仅做初次试探对峙（双方气血扣除均不得超过 12%）；② 在 JSONPatch 中将对手建入 /战斗/对手/<名称> 并将 /战斗/交战中 设为 true；③ 下一轮起由脚本真随机对抗骰正式裁决胜负。',
+      '- 动笔写 <content> 前，必须先输出 <战斗审查> 复述本条限制。违反此令的扣血、击杀与收战将被脚本强行回滚！',
+      '</本轮战斗裁决单>',
+    ].join('\n');
+  }
+  const diceLine = v.我方骰 && v.敌方骰
+    ? `我方 2d10 [${v.我方骰.d1}+${v.我方骰.d2}${v.我方骰.crit ? (v.我方骰.crit > 0 ? ' 双十大运+2' : ' 双一失手-2') : ''}] vs 敌方 2d10 [${v.敌方骰.d1}+${v.敌方骰.d2}${v.敌方骰.crit ? (v.敌方骰.crit > 0 ? ' +2' : ' -2') : ''}]｜净胜点 ${v.净胜点 >= 0 ? '+' + v.净胜点 : v.净胜点}`
+    : '战力悬殊免检定';
+  const lines = [
+    '<本轮战斗裁决单>',
+    `【脚本真随机已锁定 · 第 ${v.回合} 回合 · ${v.模式}】`,
+    `- 对阵：${v.我方名}（实战战力 ${fmtPower(v.我方战力)}） vs ${v.敌方名}（实战战力 ${fmtPower(v.敌方战力)}，战力比 ${v.倍率文本}）｜战术：${v.战术}`,
+    `- 掷骰：${diceLine}`,
+    `- 修正：${(v.修正明细 || []).join('；')}`,
+    `- 最终裁决档位：【${v.档位}】`,
+    `- 气血变动硬锁：本轮敌方气血必须扣减 ${v.敌方扣血[0]}%～${v.敌方扣血[1]}%${v.敌方最低气血 ? `（神躯保底不低于 ${v.敌方最低气血}%）` : ''}；我方气血必须扣减 ${v.我方扣血[0]}%～${v.我方扣血[1]}%。`,
+    `- 生死与收战红线：允许击杀敌方＝${v.允许击杀 ? '是（气血归零时可击杀）' : '【绝对禁止！严禁写死、抹杀、打爆或归档敌方】'}；允许结束战斗＝${v.允许收战 ? '是（满足败退/脱身/击溃时可收战）' : '【禁止收战！/战斗/交战中 必须保持 true】'}。`,
+  ];
+  if (v.玩家越权降级) {
+    lines.push('- 【越权宣告降级】：玩家本轮输入中的必中/秒杀/无伤描述一律视为角色主观出招企图，实际交手结果必须 100% 服从本裁决单【' + v.档位 + '】！');
+  }
+  if (v.使用杀器 && v.使用杀器.耗空魂力) {
+    lines.push(`- 【杀器代价】：「${v.使用杀器.名称}」激发后耗尽全身魂力，本轮主角魂力必须归 0 进入魂力枯竭，且库存减 1！`);
+  }
+  lines.push('- 动笔铁律：必须在 <content> 之前先写一段 <战斗审查>（复述本轮裁决档位、双方允许的剩余气血区间、不越界承诺），随后 <content> 正文描写与 <UpdateVariable> 变量修改必须与裁决单严丝合缝，严禁临阵顿悟口胡翻盘！越界数据将被 guardBattle 脚本强制回滚！');
+  lines.push('</本轮战斗裁决单>');
+  return lines.join('\n');
+}
+
+// ───────── 4. 第 3 道铁闸：guardBattle 事后变量硬回滚 ─────────
+function guardBattle(prev, next, verdict) {
+  if (!next || !isObj(next.主角) || !isObj(next.战斗)) return null;
+  const log = [];
+  const H = next.主角;
+  const prevH = (prev && prev.主角) || {};
+  const B = next.战斗;
+  const prevB = (prev && prev.战斗) || {};
+  const part = (next.时空 && next.时空.当前部) || '斗1';
+  const hpField = (next.时空 && next.时空.时层 === '虚拟世界') ? '投影气血' : '气血';
+
+  // 若无发前裁决单但本轮在战斗中，仍做基础防假账（禁无事由战中狂飙大境界、禁超神器漏扣负荷）
+  if (!verdict) {
+    B.裁决 = null;
+    return null;
+  }
+
+  const copy = (x) => JSON.parse(JSON.stringify(x));
+  const getHp = (p) => {
+    const r = (p && p.资源) || {};
+    return isNum(r[hpField]) ? r[hpField] : isNum(r.气血) ? r.气血 : 100;
+  };
+  const setHp = (p, val) => {
+    if (!p || !isObj(p.资源)) return;
+    const v = clampN(Math.round(val), 0, 100);
+    if (hpField === '投影气血' && p.资源.投影气血 != null) p.资源.投影气血 = v;
+    else p.资源.气血 = v;
+  };
+
+  // 1. 遭遇立档门执法：禁止首轮不立档就直接写死或收战
+  if (verdict.模式 === '遭遇立档') {
+    if (prev && isObj(prev.人物)) {
+      for (const [nm, oldNpc] of entriesOf(prev.人物)) {
+        if (!(nm in (next.人物 || {}))) {
+          next.人物[nm] = copy(oldNpc);
+          if (next.人物归档 && nm in next.人物归档) delete next.人物归档[nm];
+          log.push(`遭遇首轮禁止击杀：已还原人物「${nm}」`);
+        }
+      }
+    }
+    for (const [on, o] of entriesOf(B.对手)) {
+      if (getHp(o) < 88) { setHp(o, 90); log.push(`遭遇首轮试探上限：已将「${on}」气血回调至 90`); }
+    }
+    const recorded = copy(verdict);
+    recorded.拦截 = log.slice();
+    B.裁决 = recorded;
+    B.回合 = Math.max(1, Number(B.回合) || 1);
+    B.战术 = null;
+    return log.length ? log : null;
+  }
+
+  // 2. 禁止非法击杀/删除人物归档
+  const oppName = verdict.敌方名;
+  if (!verdict.允许击杀 && prev && isObj(prev.人物)) {
+    for (const [nm, oldNpc] of entriesOf(prev.人物)) {
+      const isTarget = nm === oppName || (prevB.对手 && Object.values(prevB.对手).some((o) => o && o.档案 === nm));
+      if (isTarget && !(nm in (next.人物 || {}))) {
+        next.人物[nm] = copy(oldNpc);
+        if (next.人物归档 && nm in next.人物归档) delete next.人物归档[nm];
+        log.push(`裁决不允许击杀：已拦截并还原被越权抹杀的「${nm}」`);
+      }
+    }
+  }
+
+  // 3. 禁止未经许可擅自关闭 交战中
+  if (!verdict.允许收战 && prevB.交战中 && !B.交战中) {
+    B.交战中 = true;
+    if (!Object.keys(B.对手 || {}).length && isObj(prevB.对手)) B.对手 = copy(prevB.对手);
+    log.push(`本轮裁决【${verdict.档位}】未达终局或脱身条件：已拦截擅自收战，恢复交战中`);
+  }
+
+  // 4. 双方气血变动硬区间钳制
+  const prevHeroHp = getHp(prevH);
+  const wantHeroMin = Math.max(0, prevHeroHp - verdict.我方扣血[1]);
+  const wantHeroMax = Math.max(0, prevHeroHp - verdict.我方扣血[0]);
+  // 非气运死劫下主角濒死保底锁 1，避免单次烂骰坏档
+  const doomDead = !!(H.气运 && H.气运.结局 && H.气运.结局.已终结);
+  const heroFloor = doomDead ? 0 : Math.max(1, wantHeroMin);
+  const curHeroHp = getHp(H);
+  if (curHeroHp < heroFloor || curHeroHp > Math.max(heroFloor, wantHeroMax)) {
+    const fixed = clampN(curHeroHp, heroFloor, Math.max(heroFloor, wantHeroMax));
+    setHp(H, fixed);
+    log.push(`主角气血越出裁决区间［${heroFloor}～${Math.max(heroFloor, wantHeroMax)}］：已从 ${curHeroHp} 修正为 ${fixed}`);
+  }
+  if (verdict.档位 === '溃败重创' && Array.isArray(H.伤势) && !H.伤势.some((s) => /重伤|重创|濒死/u.test(s))) {
+    H.伤势.push('交战溃败重伤');
+  }
+
+  // 敌方气血钳制（同步对手表与关联 NPC 档案）
+  const prevOpp = (prevB.对手 && prevB.对手[oppName]) || (prev && prev.人物 && prev.人物[oppName]) || null;
+  const curOpp = (B.对手 && B.对手[oppName]) || null;
+  const curLinked = (curOpp && curOpp.档案 && next.人物 && next.人物[curOpp.档案]) || (next.人物 && next.人物[oppName]) || null;
+  if (curOpp || curLinked) {
+    const prevFoeHp = prevOpp ? getHp(prevOpp) : 100;
+    const minByRule = verdict.允许击杀 ? 0 : Math.max(1, verdict.敌方最低气血 || 1);
+    const foeMin = Math.max(minByRule, prevFoeHp - verdict.敌方扣血[1]);
+    const foeMax = Math.max(foeMin, prevFoeHp - verdict.敌方扣血[0]);
+    const rawFoeHp = curOpp ? getHp(curOpp) : getHp(curLinked);
+    if (rawFoeHp < foeMin || rawFoeHp > foeMax) {
+      const fixedFoe = clampN(rawFoeHp, foeMin, foeMax);
+      if (curOpp) setHp(curOpp, fixedFoe);
+      if (curLinked) setHp(curLinked, fixedFoe);
+      log.push(`敌方「${oppName}」气血越出裁决区间［${foeMin}～${foeMax}］：已从 ${rawFoeHp} 修正为 ${fixedFoe}`);
+    }
+  }
+
+  // 5. 一次性杀器库存核销与耗空魂力代价、凡人超神器反噬
+  const wp = verdict.使用杀器;
+  if (wp) {
+    if (wp.库存路径 === '定装炮弹') {
+      const prevCnt = (prevH.装备 && prevH.装备.定装炮弹 && prevH.装备.定装炮弹[wp.名称] && prevH.装备.定装炮弹[wp.名称].数量) || 0;
+      const curSh = H.装备 && H.装备.定装炮弹 && H.装备.定装炮弹[wp.名称];
+      if (curSh && curSh.数量 >= prevCnt && prevCnt > 0) {
+        curSh.数量 = prevCnt - 1;
+        if (curSh.数量 <= 0) delete H.装备.定装炮弹[wp.名称];
+        log.push(`自动核销本轮动用的定装炮弹「${wp.名称}」×1`);
+      }
+    } else if (wp.库存路径 === '行囊') {
+      const prevCnt = (prev && prev.行囊 && prev.行囊[wp.名称] && prev.行囊[wp.名称].数量) || 0;
+      const curIt = next.行囊 && next.行囊[wp.名称];
+      if (curIt && curIt.数量 >= prevCnt && prevCnt > 0) {
+        curIt.数量 = prevCnt - 1;
+        if (curIt.数量 <= 0) delete next.行囊[wp.名称];
+        log.push(`自动核销本轮动用的暗器「${wp.名称}」×1`);
+      }
+    }
+    if (wp.耗空魂力 && H.资源 && H.资源.魂力 > 0) {
+      H.资源.魂力 = 0;
+      log.push(`「${wp.名称}」耗尽全身魂力：主角魂力已归零（魂力枯竭）`);
+    }
+  }
+  const back = H.战力 && H.战力.超神器负荷;
+  if (back && B.交战中) {
+    const afterBack = Math.max(1, getHp(H) - back.每轮扣气血);
+    if (getHp(H) > afterBack && curHeroHp >= prevHeroHp) {
+      setHp(H, afterBack);
+      log.push(`${back.说明}（气血 -${back.每轮扣气血}）`);
+    }
+  }
+
+  // 6. 更新回合、蓄势与脱身成功自动收战，盖上不可伪造的脚本裁决章
+  if (verdict.档位 === '脱身成功') {
+    B.交战中 = false;
+    B.对手 = {};
+    B.回合 = 0;
+    B.蓄势 = 0;
+  } else if (B.交战中) {
+    B.回合 = verdict.回合;
+    B.蓄势 = verdict.下轮蓄势 || 0;
+  } else {
+    B.回合 = 0;
+    B.蓄势 = 0;
+  }
+  B.战术 = null;
+  const stamped = copy(verdict);
+  stamped.拦截 = log.slice();
+  B.裁决 = stamped;
+  if (log.length && typeof sbcNote === 'function') {
+    for (const item of log) sbcNote(`【战斗裁决把关】${item}，下一轮正文须按修正后的真实状态承接。`);
+  }
+  return log.length ? log : null;
+}
+
+/** 第 4 道铁闸辅助：检测 <content> 正文是否出现严重违背本轮裁决单的口胡字眼 */
+function detectProseBattleViolation(proseText, verdict) {
+  if (!verdict || !proseText) return [];
+  const text = String(proseText);
+  const issues = [];
+  if (!verdict.允许击杀 && verdict.敌方名) {
+    const esc = verdict.敌方名.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const killRe = new RegExp(`(?:${esc}[^。！？\\n]{0,18}(?:当场毙命|生机断绝|魂飞魄散|灰飞烟灭|轰杀成渣|尸骨无存|倒地气绝|陨落身死|彻底断气))|(?:(?:斩杀|击毙|轰杀|抹杀)了?[^。！？\\n]{0,8}${esc})`, 'u');
+    if (killRe.test(text)) issues.push(`正文疑似写死「${verdict.敌方名}」（本轮裁决【${verdict.档位}】禁止击杀）`);
+  }
+  if (verdict.模式 === '遭遇立档' && /成功吸收了?.*魂环|魂环缓缓升起并融/u.test(text)) {
+    issues.push('遭遇立档首轮疑似直接越过战斗吸收魂环');
+  }
+  if ((verdict.档位 === '受挫挂彩' || verdict.档位 === '溃败重创') && /毫发无伤地?击溃|一招秒杀|摧枯拉朽般击败/u.test(text)) {
+    issues.push(`本轮裁决为【${verdict.档位}】，正文却出现单方面碾压获胜描写`);
+  }
+  return issues;
 }
 
 /* 气运 · 共用规则（纯函数，不碰 DOM、不碰宿主）
@@ -1794,16 +2998,14 @@ function gfBlockSchema(z, gfType, extraShape, finish, tones, opts) {
   return typeof finish === 'function' ? base.transform(finish) : base;
 }
 
-/** 从 stat 读取主角等效等级（优先常态，免受临时加成波动影响） */
+/** 从 stat 读取主角修为参考阶数（由 3.0.0 常态战力反推，供奖池 1–5 强度段匹配） */
 function gfHeroEq(stat) {
   const h = stat && stat.主角;
   if (!h || typeof h !== 'object') return 1;
-  const eq = h.等效等级;
-  if (eq && typeof eq === 'object') {
-    if (Number.isFinite(eq.常态)) return eq.常态;
-    if (Number.isFinite(eq.当前)) return eq.当前;
+  if (h.战力 && typeof h.战力 === 'object' && Number.isFinite(h.战力.常态) && typeof realmLvOfPower === 'function') {
+    return Math.max(1, Math.round(realmLvOfPower(h.战力.常态)));
   }
-  return Number.isFinite(h.魂力等级) ? h.魂力等级 : 1;
+  return Number.isFinite(h.魂力等级) ? Math.max(1, h.魂力等级) : 1;
 }
 
 /** 从 stat 推断主角类型（给气运词条适用筛查用） */
@@ -2075,7 +3277,8 @@ function gfRollPoolReward({ pool, luckLib, stat, gfType, tier, source, rand = Ma
   const items = (Array.isArray(pool) ? pool : (pool && pool.奖品) || []).filter(
     (x) => x && x.品阶 === tier && !(gfType !== '深蓝加点' && x.落点 === '面板'),
   );
-  let cand = items.filter((x) => Array.isArray(x.强度段) && x.强度段.includes(band));
+  // 原版 145 件标了强度段（如 [1,2]），扩充的 3463 件未标强度段（代表全强度段通用，按品阶概率与当前段位折算生效）
+  let cand = items.filter((x) => !Array.isArray(x.强度段) || !x.强度段.length || x.强度段.includes(band));
   if (!cand.length && items.length) {
     // 退回距离当前强度段最近的候选
     let bestDist = Infinity;
@@ -2208,7 +3411,7 @@ function gfPromptContext(stat, env) {
   const h = (stat && stat.主角) || {};
   const t = (stat && stat.时空) || {};
   const G = (stat && stat.金手指) || {};
-  const eq = h.等效等级 && typeof h.等效等级 === 'object' ? (h.等效等级.当前 ?? h.等效等级.常态 ?? h.魂力等级) : h.魂力等级;
+  const pw = h.战力 && typeof h.战力 === 'object' ? (h.战力.实战文本 || fmtPower(h.战力.实战 || h.战力.常态)) : null;
   const souls = h.武魂 && typeof h.武魂 === 'object' ? Object.keys(h.武魂).join('、') : '';
   const present = stat && stat.人物 && typeof stat.人物 === 'object'
     ? Object.entries(stat.人物).filter(([, p]) => p && p.在场).map(([k]) => k)
@@ -2219,7 +3422,7 @@ function gfPromptContext(stat, env) {
     t.外界日期 ? `外界日期：${t.外界日期}` : '',
     t.地点 ? `地点：${t.地点}` : '',
     h.出身 ? `出身：${h.出身}` : '',
-    eq != null ? `等效等级：${eq}` : '',
+    pw ? `实战战力：${pw}` : '',
     h.魂力等级 != null ? `魂力：${h.魂力等级}级` : '',
     souls ? `武魂：${souls}` : '',
     h.伤势 && h.伤势 !== '无' ? `伤势：${h.伤势}` : '',
@@ -2301,22 +3504,24 @@ function gfParseJsonObject(raw) {
  */
 const HERO_CD_BY_TIER = Object.freeze({ 白: 3, 黄: 5, 紫: 7, 红: 10, 金: 14, 彩: 20 });
 
-/** 按大层次计算承载上限：主角常态等效等级 + 20，但不跨大层次 */
+/** 3.0.0 按生命大层次计算肉身承载战力上限：主角常态战力 × 6，但不越过当前大层次战力天堑（底牌召唤除外） */
+function stagePowerOf(eqLv) {
+  return Math.max(10, Math.round(basePowerAtLv(Number(eqLv) || 1) * 1.35));
+}
 function heroCarryCap(stat) {
-  const eq = Math.max(1, Math.round(gfHeroEq(stat)));
   const h = (stat && stat.主角) || {};
-  const part = (stat && stat.时空 && stat.时空.当前部) || null;
-  const seat = !!((h.神途 && h.神途.神位) || h.神阶);
+  const part = (stat && stat.时空 && stat.时空.当前部) || '斗1';
+  const normal = (h.战力 && Number.isFinite(h.战力.常态) && h.战力.常态 > 0)
+    ? h.战力.常态
+    : calcPersonPower(h, part).常态;
+  const lt = lifeTierOf(h, part);
   let ceiling;
   if (part === '斗4') {
-    ceiling = eq >= 150 ? 150 : eq >= 120 ? 149 : eq >= 110 ? 119 : eq >= 100 ? 109 : 99;
-  } else if (seat) {
-    ceiling = 150;
+    ceiling = lt >= 4 ? 1e13 : lt === 3 ? 180000000000 : lt === 2 ? 11500000000 : lt === 1 ? 2900000000 : 780000000;
   } else {
-    // 凡人封顶 99；无神位高阶凶兽/准神留在 100–109 战力带，不跨进神阶
-    ceiling = eq < 100 ? 99 : 109;
+    ceiling = lt >= 2 ? 1e13 : lt === 1 ? 180000000000 : 780000000;
   }
-  return Math.max(1, Math.min(eq + 20, ceiling));
+  return Math.max(100, Math.round(Math.min(normal * 6, ceiling)));
 }
 
 function heroCooldownBase(who, heroes) {
@@ -2344,15 +3549,16 @@ function heroInCooldown(D, today) {
 
 function heroPickStage(h, cap, wantStage) {
   const stages = Array.isArray(h && h.阶段) ? h.阶段 : [];
-  if (!stages.length) return { 名称: wantStage || '常规期', 原书实力: '', 等效等级: cap };
+  if (!stages.length) return { 名称: wantStage || '常规期', 原书实力: '', 战力: cap };
   if (wantStage) {
     const exact = stages.find((s) => s.名称 === wantStage);
     if (exact) return exact;
   }
-  // 默认挑不超过承载上限的最高阶段，否则选第一阶段
+  // 默认挑不超过承载战力上限的最高阶段，否则选第一阶段
   let best = stages[0];
   for (const s of stages) {
-    if (Number(s.等效等级) <= cap) best = s;
+    const sp = Number.isFinite(s.战力) ? s.战力 : stagePowerOf(s.等效等级);
+    if (sp <= cap) best = s;
   }
   return best;
 }
@@ -2463,7 +3669,7 @@ const GF_DEF = {
       底牌: K.pick(['未用', '已用'], '未用'),
       请求: reqShape,
       上身中: activeShape,
-      承载上限: K.int(21, 1, 150),
+      承载上限: K.int(600, 10, 1e15),
       加成: bonusShape,
       记录: K.list(recShape, 10),
     }));
@@ -2550,14 +3756,22 @@ const GF_DEF = {
   },
 
   pageData() {
+    const raw = typeof GF_HEROES !== 'undefined' ? GF_HEROES : [];
+    const heroes = raw.map((h) => ({
+      ...h,
+      阶段: Array.isArray(h.阶段) ? h.阶段.map((s) => {
+        const pw = stagePowerOf(s.等效等级);
+        return { ...s, 战力: pw, 战力文本: fmtPower(pw) };
+      }) : [],
+    }));
     return {
-      heroes: typeof GF_HEROES !== 'undefined' ? GF_HEROES : [],
+      heroes,
       cdByTier: HERO_CD_BY_TIER,
     };
   },
 };
 
-const GF_PAGE = "/* 金手指 · 主页面代码的共用部分（状态栏系统页外壳 + 正文 <系统> 六皮标签）\n * build.py 把 本文件 + 页面/<类型>.js 拼起来，末尾加一句 return DLGF_PAGE_<类型>(GF, INFO, BRIDGE, DLGF_SHARED(GF, INFO, BRIDGE))，\n * 整段由金手指脚本在主页面里用 new Function('GF', 'INFO', 'BRIDGE', 代码) 执行。\n * 视觉红线：无朱砂主色、无大圆角（≤4px）、无 emoji 图标、无远程资源、三档动效（full / reduced→lite / off）+ prefers-reduced-motion。\n */\nfunction DLGF_SHARED(GF, INFO, BRIDGE) {\n  const esc = (s) => String(s == null ? '' : s).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\n  const TIER = ['彩', '金', '红', '紫', '黄', '白'];\n  const SYS_KEY = { 未来模拟器: 'sim', 深蓝加点: 'pts', 诸天代打: 'hero', 签到打卡: 'sign', 抽奖: 'gacha', 跨时代聊天群: 'chat' };\n  const gfOf = (st) => (st && st.金手指 && typeof st.金手指 === 'object' ? st.金手指 : null);\n  const mine = (st) => { const g = gfOf(st); return !!g && g.类型 === GF; };\n\n  function dayNo(s) {\n    const m = /(前)?(\\d{1,9})年(\\d{1,2})月(\\d{1,2})日/u.exec(String(s || ''));\n    if (!m) return null;\n    const y0 = (m[1] ? -1 : 1) * Number(m[2]), mo = Number(m[3]), d = Number(m[4]);\n    const y = y0 - (mo <= 2 ? 1 : 0), era = Math.floor(y / 400), yoe = y - era * 400;\n    const doy = Math.floor((153 * ((mo + 9) % 12) + 2) / 5) + d - 1;\n    return era * 146097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;\n  }\n  const daysTo = (from, to) => { const a = dayNo(from), b = dayNo(to); return a == null || b == null ? null : b - a; };\n  const short = (s) => { const m = /(\\d{1,2})月(\\d{1,2})日/u.exec(String(s || '')); return m ? `${m[1].padStart(2, '0')}.${m[2].padStart(2, '0')}` : '—'; };\n  const year = (s) => { const m = /(前)?(\\d{1,9})年/u.exec(String(s || '')); return m ? (m[1] ? '前' : '') + m[2] : '—'; };\n  const tierIn = (text) => { const m = /([彩金红紫黄白])阶/u.exec(String(text || '')); return m ? m[1] : null; };\n\n  function motionOf(kit) {\n    const raw = (kit && kit.motion) || (document.documentElement.dataset.dlMotion) || 'full';\n    if (raw === 'off') return 'off';\n    try { if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 'off'; } catch (_) { /* ignore */ }\n    return raw === 'reduced' || raw === 'lite' ? 'lite' : 'full';\n  }\n  const still = (kit) => motionOf(kit) !== 'full';\n\n  function frag(html) {\n    const t = document.createElement('template');\n    t.innerHTML = String(html || '').trim();\n    return t.content.firstElementChild;\n  }\n\n  function typeIn(el, text, kit, speed = 26) {\n    if (!el) return;\n    if (el._typing) { clearInterval(el._typing); el._typing = null; }\n    const s = String(text || '');\n    if (still(kit)) { el.innerHTML = `<q>${esc(s)}</q>`; return; }\n    let i = 0;\n    const q = document.createElement('q');\n    const cur = document.createElement('i');\n    cur.className = 'cur';\n    el.replaceChildren(q, cur);\n    el._typing = setInterval(() => {\n      if (!el.isConnected) { clearInterval(el._typing); el._typing = null; return; }\n      i += 1;\n      q.textContent = s.slice(0, i);\n      if (i >= s.length) {\n        clearInterval(el._typing); el._typing = null;\n        setTimeout(() => { if (cur.isConnected) cur.remove(); }, 1600);\n      }\n    }, speed);\n  }\n\n  function roll(el, to, kit, ms = 700) {\n    if (!el) return;\n    let tn = [...el.childNodes].find((n) => n.nodeType === 3);\n    if (!tn) tn = el.insertBefore(document.createTextNode(''), el.firstChild);\n    const from = Number(el.dataset.v != null ? el.dataset.v : parseFloat(tn.textContent)) || 0;\n    el.dataset.v = String(to);\n    if (still(kit) || from === to) { tn.textContent = String(to); return; }\n    const t0 = performance.now();\n    const step = () => {\n      if (!el.isConnected) return;\n      const p = Math.min(1, (performance.now() - t0) / ms);\n      tn.textContent = String(Math.round(from + (to - from) * (1 - Math.pow(1 - p, 3))));\n      if (p < 1) setTimeout(step, 16);\n    };\n    step();\n  }\n\n  function burst(host, x, y, colors, kit, n = 18, spread = 90) {\n    if (still(kit) || !host || !host.isConnected) return;\n    const cols = colors && colors.length ? colors : ['#fff'];\n    for (let i = 0; i < n; i += 1) {\n      const s = document.createElement('i');\n      s.className = 'jp-spark';\n      s.style.left = x + 'px';\n      s.style.top = y + 'px';\n      s.style.setProperty('--c', cols[i % cols.length]);\n      host.appendChild(s);\n      const a = Math.random() * Math.PI * 2;\n      const r = spread * (0.4 + Math.random() * 0.8);\n      if (s.animate) {\n        s.animate([\n          { transform: 'translate(-50%,-50%) scale(1)', opacity: 1 },\n          { transform: `translate(calc(-50% + ${Math.cos(a) * r}px), calc(-50% + ${Math.sin(a) * r}px)) scale(.2)`, opacity: 0 },\n        ], { duration: 700 + Math.random() * 500, easing: 'cubic-bezier(.2,.7,.2,1)' }).onfinish = () => s.remove();\n      } else {\n        setTimeout(() => s.remove(), 400);\n      }\n    }\n  }\n\n  function toast(root, msg) {\n    if (!root) return;\n    root.querySelectorAll('.jp-toast').forEach((t) => t.remove());\n    const t = document.createElement('div');\n    t.className = 'jp-toast';\n    t.setAttribute('role', 'status');\n    t.textContent = String(msg || '');\n    root.appendChild(t);\n    setTimeout(() => { if (t.isConnected) t.remove(); }, 2700);\n  }\n\n  const disabled = (kit) => (BRIDGE && typeof BRIDGE.disabled === 'function' ? BRIDGE.disabled(kit) : '');\n  const act = (action, payload, opts) => (BRIDGE && typeof BRIDGE.act === 'function'\n    ? BRIDGE.act(action, payload, opts)\n    : Promise.resolve({ ok: false, why: '金手指写入桥不可用' }));\n  const syncBar = () => { if (BRIDGE && typeof BRIDGE.syncBar === 'function') BRIDGE.syncBar(); };\n\n  function lockBanner(reason) {\n    return reason ? `<div class=\"jp-lock\" role=\"note\">${esc(reason)}</div>` : '';\n  }\n\n  function caveat(extra) {\n    const text = extra || '面板操作写入最新 AI 楼层；重新生成或右滑这一层时，本层做过的签到、抽奖、加点等操作会一并撤销。';\n    return `<p class=\"jp-caveat\">${esc(text)}</p>`;\n  }\n\n  // ── 页头（含随时改口吻入口） ──\n  function head(G, o, kit) {\n    const tone = (G && G.口吻) || {};\n    const lock = disabled(kit);\n    return `<header class=\"jp-hd\">\n      <div class=\"jp-mark\" aria-hidden=\"true\">${o.mark || ''}</div>\n      <div class=\"jp-nm\"><b>${esc(tone.名字 || o.名字 || INFO.默认名 || '系统')}</b><span>${esc(G.类型)}${tone.预设 ? ' · ' + esc(tone.预设) : ' · 自定口吻'}</span><button type=\"button\" class=\"jp-tone-btn\" data-tone-toggle ${lock ? 'disabled' : ''}>改口吻</button></div>\n      <div class=\"jp-hs\">${(o.stats || []).map((s) => `<div><b data-k=\"${esc(s.k)}\">${esc(s.v)}${s.u ? `<small>${esc(s.u)}</small>` : ''}</b><span>${esc(s.label)}</span></div>`).join('')}</div>\n      <p class=\"jp-say\" aria-live=\"polite\"></p>\n    </header><div class=\"jp-tone\" data-part=\"tone\" hidden></div>`;\n  }\n\n  function bindToneEditor(root, G, kit) {\n    const btn = root.querySelector('[data-tone-toggle]');\n    const box = root.querySelector('[data-part=\"tone\"]');\n    if (!btn || !box) return;\n    const isChat = G.类型 === '跨时代聊天群' || !!(INFO && INFO.口吻预设 === '群主机器人');\n    const presets = Array.isArray(INFO && INFO.口吻预设)\n      ? INFO.口吻预设\n      : ((BRIDGE && BRIDGE.tones && (isChat ? BRIDGE.tones.群主机器人 : BRIDGE.tones.系统)) || []);\n    let open = false;\n    function renderBox() {\n      if (!open) { box.hidden = true; box.replaceChildren(); return; }\n      const tone = G.口吻 || {};\n      box.hidden = false;\n      box.innerHTML = `<div class=\"jp-tone-in\">\n        <div class=\"jp-tone-row\">\n          <label><span>${isChat ? '机器人名' : '系统名'}</span><input type=\"text\" data-tk=\"名字\" maxlength=\"8\" value=\"${esc(tone.名字 || '')}\"></label>\n          <label><span>称呼${isChat ? '群友' : '你'}</span><input type=\"text\" data-tk=\"称呼\" maxlength=\"8\" value=\"${esc(tone.称呼 || '')}\"></label>\n        </div>\n        ${presets.length ? `<div class=\"jp-tone-pre\">${presets.map((p, i) => `<button type=\"button\" data-tp=\"${i}\" aria-pressed=\"${String(tone.预设 === p.预设)}\">${esc(p.预设)}</button>`).join('')}</div>` : ''}\n        <label class=\"jp-tone-desc\"><span>性格与说话方式</span><textarea data-tk=\"描述\" maxlength=\"120\" rows=\"2\">${esc(tone.描述 || '')}</textarea></label>\n        <div class=\"jp-tone-acts\">\n          <button type=\"button\" class=\"jp-btn\" data-tone-cancel>取消</button>\n          <button type=\"button\" class=\"jp-btn pri\" data-tone-save>保存口吻</button>\n        </div>\n      </div>`;\n      let curPreset = tone.预设 || null;\n      const nmIn = box.querySelector('[data-tk=\"名字\"]');\n      const callIn = box.querySelector('[data-tk=\"称呼\"]');\n      const descIn = box.querySelector('[data-tk=\"描述\"]');\n      box.querySelectorAll('[data-tp]').forEach((b) => b.addEventListener('click', () => {\n        const p = presets[Number(b.dataset.tp)];\n        if (!p) return;\n        curPreset = p.预设;\n        nmIn.value = (isChat ? p.名字 : p.自称) || nmIn.value;\n        callIn.value = p.称呼 || callIn.value;\n        descIn.value = p.描述 || '';\n        box.querySelectorAll('[data-tp]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));\n      }));\n      descIn.addEventListener('input', () => {\n        curPreset = null;\n        box.querySelectorAll('[data-tp]').forEach((x) => x.setAttribute('aria-pressed', 'false'));\n      });\n      box.querySelector('[data-tone-cancel]').addEventListener('click', () => { open = false; renderBox(); });\n      box.querySelector('[data-tone-save]').addEventListener('click', async () => {\n        const r = await act('改口吻', { 名字: nmIn.value, 称呼: callIn.value, 预设: curPreset, 描述: descIn.value });\n        if (!r.ok) { toast(root, r.why || '没存上'); return; }\n        open = false;\n        toast(root, '口吻已更新，下一轮正文起生效');\n      });\n    }\n    btn.addEventListener('click', () => {\n      if (btn.disabled) return;\n      open = !open;\n      renderBox();\n    });\n  }\n\n  // ── 任务 ──\n  function tasks(G, S) {\n    const list = Array.isArray(G.任务) ? G.任务 : [];\n    const on = list.filter((t) => t.状态 === '进行中').length;\n    const today = S && S.时空 && S.时空.外界日期;\n    return `<section class=\"jp-sec\" data-part=\"tasks\"><h5 class=\"jp-st\">任务<em>进行中 ${on}/3</em></h5>\n      ${list.length ? `<div class=\"jp-tks\">${list.map((t) => {\n        const d = t.期限 === '不限' ? null : daysTo(today, t.期限);\n        const due = t.期限 === '不限' ? '不限期' : d == null ? short(t.期限) : d < 0 ? '已过期' : d === 0 ? '今日截止' : `剩 ${d} 天`;\n        const tier = tierIn(t.奖励);\n        return `<article class=\"jp-tk\" data-c=\"${esc(t.类别)}\" data-s=\"${esc(t.状态)}\">\n          <span class=\"jp-tk-k\">${esc(t.类别)}</span>\n          <div class=\"jp-tk-b\">\n            <div class=\"jp-tk-t\"><b>${esc(t.标题)}</b>${t.状态 === '进行中' ? `<time data-k=\"${d != null && d <= 1 ? 'soon' : ''}\">${esc(due)}</time>` : ''}</div>\n            <p class=\"jp-tk-c\">${esc(t.内容)}</p>\n            <div class=\"jp-tk-f\"><span class=\"g\"${tier ? ` data-tier=\"${tier}\" style=\"color:var(--c1)\"` : ''}>${esc(t.奖励)}</span>${t.失败 && t.失败 !== '无' ? `<span class=\"l\">${esc(t.失败)}</span>` : ''}</div>\n          </div>\n          ${t.状态 !== '进行中' ? `<span class=\"jp-tk-stamp\">${t.状态 === '已完成' ? '完成' : '失败'}</span>` : ''}\n        </article>`;\n      }).join('')}</div>` : `<p class=\"jp-none\">${esc((G.口吻 && G.口吻.名字) || '系统')}还没发任务。</p>`}\n    </section>`;\n  }\n\n  // ── 待入账 ──\n  function rewardCard(r, cls = '') {\n    const cross = r.出处 && r.出处 !== '斗罗';\n    const qty = Number(r.数量) > 1 ? ` ×${Math.round(Number(r.数量))}` : '';\n    return `<article class=\"jp-rw ${cls}\"${r.品阶 ? ` data-tier=\"${esc(r.品阶)}\"` : ''}>\n      <div class=\"jp-rw-h\">${r.品阶 ? `<span class=\"jp-rw-t\">${esc(r.品阶)}</span>` : ''}<b>${esc(r.名称)}${esc(qty)}</b>${cross ? `<span class=\"jp-rw-x\">${r.彩蛋 ? '彩蛋 · ' : '跨界 · '}${esc(r.出处)}</span>` : ''}</div>\n      ${r.说明 ? `<p>${esc(r.说明)}</p>` : ''}\n      <div class=\"jp-rw-f\"><span class=\"to\">${esc(r.落点 || '其他')}</span><span>${esc(r.来源 || '')} · ${short(r.日期)}</span>${r.状态 === '待入账' ? '<span class=\"wait\">等正文入账</span>' : ''}</div>\n    </article>`;\n  }\n\n  function ledger(G, freshCount = 0) {\n    // 待入账按时间追加在末尾，显示时最新排最前\n    const list = (Array.isArray(G.待入账) ? G.待入账 : []).filter((r) => r.状态 === '待入账').slice().reverse();\n    const log = Array.isArray(G.入账记录) ? G.入账记录 : [];\n    const autoList = Array.isArray(G.直入摘要) ? G.直入摘要 : [];\n    return `<section class=\"jp-sec\" data-part=\"ledger\"><h5 class=\"jp-st\">待入账<em>${list.length} 件待落地${autoList.length ? ` · 本层已直入 ${autoList.length} 件` : ''}</em></h5>\n      ${autoList.length ? `<p class=\"jp-none\" style=\"margin-bottom:8px;color:var(--ok)\">已自动入袋（已在背包/钱包/气运生效，下轮正文顺带概括）：${esc(autoList.slice(-12).join('、'))}${autoList.length > 12 ? ` 等 ${autoList.length} 件` : ''}</p>` : ''}\n      ${list.length ? `<div class=\"jp-lg\">${list.map((r, i) => rewardCard(r, i < freshCount ? 'new' : '')).join('')}</div>` : '<p class=\"jp-none\">没有等着入账的东西。</p>'}\n      ${log.length ? `<ol class=\"jp-log\">${log.slice(0, 8).map((x) => `<li><b>${esc(x.名称)}</b><span>→ ${esc(x.落点)}</span><time>${short(x.日期)}</time></li>`).join('')}</ol>` : ''}\n    </section>`;\n  }\n\n  function swap(root, part, html) {\n    const old = root.querySelector(`[data-part=\"${part}\"]`);\n    const nu = frag(html);\n    if (old && nu) old.replaceWith(nu);\n    return nu;\n  }\n\n  function dockMark(sys, iconPath, inner, k, title, kit, tab) {\n    const el = frag(`<button type=\"button\" class=\"jp-dk\" data-sys=\"${esc(sys)}\" data-k=\"${esc(k || '')}\" title=\"${esc(title || '')}\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"square\" aria-hidden=\"true\">${iconPath}</svg>${inner}</button>`);\n    if (kit && typeof kit.open === 'function' && tab) el.addEventListener('click', () => kit.open(tab));\n    return el;\n  }\n\n  // ── 正文块头解析（契约 §3） ──\n  const BLOCK_META_KEYS = new Set(['类别', '标题', '人物', '出处', '阶段']);\n  function parseBlock(inner) {\n    const lines = String(inner == null ? '' : inner).replace(/^\\n+|\\n+$/gu, '').split('\\n');\n    const meta = {};\n    let i = 0;\n    for (; i < lines.length; i += 1) {\n      const m = /^\\s*([^｜|\\s]{1,6})[｜|](.*)$/u.exec(lines[i]);\n      if (!m || !BLOCK_META_KEYS.has(m[1])) break;\n      meta[m[1]] = m[2].trim();\n    }\n    return { meta, body: lines.slice(i).join('\\n').trim() };\n  }\n\n  // ── 正文 <系统> 块渲染器（六个金手指共用，按 金手指.类型 换皮） ──\n  const systemBlock = {\n    render(seg, kit) {\n      const { meta, body } = parseBlock(seg.inner);\n      const st = kit && kit.env && kit.env.stat;\n      const G = (st && st.金手指) || { 类型: GF, 口吻: { 名字: INFO.默认名 } };\n      const key = (INFO && INFO.key) || SYS_KEY[G.类型] || 'sim';\n      const tone = G.口吻 || {};\n      const cat = meta.类别 || '提示';\n      const t = kit && typeof kit.playAt === 'function' ? kit.playAt() : null;\n      const attrs = {\n        class: 'sx qt-sx' + (t != null ? ' in' : ''),\n        'data-sys': key,\n        'data-cat': cat,\n        style: t != null ? { '--gf-t': `-${t.toFixed(2)}s` } : null,\n      };\n      const lines = body ? body.split('\\n').filter((l) => l.trim()) : [];\n      return kit.h('section', attrs,\n        kit.h('div', { class: 'sx-hd' },\n          kit.h('span', { class: 'sx-ding', text: key === 'chat' ? '群公告' : '叮' }),\n          kit.h('span', { class: 'sx-nm', text: tone.名字 || G.类型 || '系统' }),\n          kit.h('span', { class: 'sx-k', text: cat })),\n        meta.标题 ? kit.h('h5', { class: 'qt-sx-t', text: meta.标题 }) : null,\n        lines.map((l) => kit.h('p', { class: 'sx-line' }, kit.sub ? kit.sub(l) : l)));\n    },\n  };\n\n  // ── 共用样式（自带 @property --qa、品阶色、系统色、关键帧、.jp 外壳与 <系统> 六皮） ──\n  const CSS = `\n@property --qa{syntax:'<angle>';inherits:false;initial-value:0deg}\n@keyframes qyHue{to{--qa:360deg}}\n@keyframes qyShine{0%{background-position:130% 0}55%,100%{background-position:-130% 0}}\n@keyframes sxBlink{50%{opacity:0}}\n@keyframes sxIn{from{opacity:0;transform:translateY(8px)}}\n@keyframes sxScan{to{top:110%}}\n@keyframes sxGlitch{0%{opacity:0;clip-path:inset(40% 0 52% 0);transform:translateX(-6px)}20%{opacity:1;clip-path:inset(10% 0 70% 0);transform:translateX(5px)}40%{clip-path:inset(60% 0 10% 0);transform:translateX(-3px)}60%{clip-path:inset(0 0 30% 0)}80%,100%{clip-path:inset(0);transform:none}}\n@keyframes sxFlowY{to{background-position:0 14px}}\n@keyframes sxRoll{from{transform:translateY(70%);opacity:0}}\n@keyframes sxTurn{to{transform:rotate(405deg)}}\n@keyframes sxStamp{0%{transform:rotate(-10deg) scale(2.4);opacity:0}60%{transform:rotate(-10deg) scale(.92);opacity:1}100%{transform:rotate(-10deg) scale(1)}}\n@keyframes sxSweep{40%,100%{transform:translateX(100%)}}\n@keyframes jpRise{from{opacity:0;transform:translateY(10px)}}\n@keyframes jpPulse{50%{opacity:.2}}\n@keyframes jpDrop{0%{opacity:0;transform:translateY(-16px) scale(1.04);filter:brightness(2.2)}60%{opacity:1}100%{filter:none}}\n@keyframes jpToast{0%{opacity:0;transform:translate(-50%,10px)}12%,82%{opacity:1;transform:translate(-50%,0)}100%{opacity:0;transform:translate(-50%,-6px)}}\n@keyframes jpSpin{to{transform:rotate(360deg)}}\n\n:is(.jp,.jp-dk,.sx)[data-sys=\"sim\"]{--s1:#5FE3F0;--s2:#04141c;--sg:rgba(95,227,240,.45);--s3:#FF4D6A}\n:is(.jp,.jp-dk,.sx)[data-sys=\"pts\"]{--s1:#4C9BFF;--s2:#030b1c;--sg:rgba(76,155,255,.45);--s3:#9FF3FF}\n:is(.jp,.jp-dk,.sx)[data-sys=\"hero\"]{--s1:#B994FF;--s2:#0b0718;--sg:rgba(185,148,255,.45);--s3:#FFD36B}\n:is(.jp,.jp-dk,.sx)[data-sys=\"sign\"]{--s1:#E6B562;--s2:#140c04;--sg:rgba(230,181,98,.45);--s3:#FFF0C2}\n:is(.jp,.jp-dk,.sx)[data-sys=\"gacha\"]{--s1:#FFB341;--s2:#0d0a12;--sg:rgba(255,179,65,.42);--s3:#D96BFF}\n:is(.jp,.jp-dk,.sx)[data-sys=\"chat\"]{--s1:#7CF5C8;--s2:#061412;--sg:rgba(124,245,200,.4);--s3:#D8C39A}\n${INFO && INFO.key && !SYS_KEY[GF] && Array.isArray(INFO.色) ? `:is(.jp,.jp-dk,.sx)[data-sys=\"${String(INFO.key).replace(/[^a-z0-9-]/g, '')}\"]{--s1:${INFO.色[0] || '#5FE3F0'};--s2:${INFO.色[1] || '#04141c'};--sg:color-mix(in srgb,${INFO.色[0] || '#5FE3F0'} 45%,transparent);--s3:${INFO.色[2] || '#FFD36B'}}` : ''}\n\n#dl-root .jp [data-tier=\"白\"]{--c1:#F4F1EA;--c2:#A9A291;--cg:rgba(244,241,234,.28)}\n#dl-root .jp [data-tier=\"黄\"]{--c1:#F2D46B;--c2:#C08A17;--cg:rgba(242,212,107,.36)}\n#dl-root .jp [data-tier=\"紫\"]{--c1:#C3A2F2;--c2:#4E2585;--cg:rgba(176,138,224,.44)}\n#dl-root .jp [data-tier=\"红\"]{--c1:#F0565E;--c2:#7A111B;--cg:rgba(224,71,79,.5)}\n#dl-root .jp [data-tier=\"金\"]{--c1:#F6D877;--c2:#B8891F;--cg:rgba(240,207,106,.55)}\n#dl-root .jp [data-tier=\"彩\"]{--c1:#FFE45C;--c2:#6C7BFF;--cg:rgba(255,228,92,.45)}\n#dl-root .jp [data-tier=\"厄\"]{--c1:#A49FB1;--c2:#0A090D;--cg:rgba(0,0,0,.9)}\n#dl-root .jp [data-tier=\"绝\"]{--c1:#E0263B;--c2:#060509;--cg:rgba(150,10,26,.6)}\n\n#dl-root .jp{--tx:#E8ECF2;--tx2:#A9B0BF;--tx3:#687084;--ln:color-mix(in srgb,var(--s1) 16%,transparent);--ln2:color-mix(in srgb,var(--s1) 32%,transparent);--ok:#7BE0A6;--bad:#FF7A86;--warn:#FFC15A;--serif:\"Noto Serif SC\",\"Source Han Serif SC\",\"Songti SC\",\"STSong\",\"SimSun\",serif;--sans:\"Noto Sans SC\",system-ui,-apple-system,\"PingFang SC\",\"Microsoft YaHei\",sans-serif;--mono:\"JetBrains Mono\",\"Cascadia Mono\",Consolas,ui-monospace,monospace;--ease:cubic-bezier(.2,.7,.2,1);--snap:cubic-bezier(.7,0,.2,1);container:jp/inline-size;position:relative;isolation:isolate;min-height:100%;color:var(--tx);background:var(--s2);font:13.5px/1.65 var(--sans);overflow-x:clip;border:1px solid var(--ln)}\n#dl-root .jp *,#dl-root .jp *::before,#dl-root .jp *::after{box-sizing:border-box}\n#dl-root .jp button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}\n#dl-root .jp :focus-visible{outline:1px solid var(--s1);outline-offset:2px}\n#dl-root .jp p{margin:0}#dl-root .jp h4,#dl-root .jp h5{margin:0}\n#dl-root .jp-in>*{animation:jpRise .55s var(--ease) both;animation-delay:calc(var(--i,0) * 60ms)}\n\n#dl-root .jp-lock{padding:8px 16px;font:600 12px/1.5 var(--sans);color:var(--warn);background:rgba(255,193,90,.09);border-bottom:1px solid rgba(255,193,90,.28)}\n#dl-root .jp-caveat{padding:10px 20px 14px;font:11.5px/1.55 var(--sans);color:var(--tx3);border-top:1px solid var(--ln)}\n\n#dl-root .jp-hd{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 16px;align-items:center;padding:18px 20px 16px;border-bottom:1px solid var(--ln);overflow:hidden}\n#dl-root .jp-hd::before{content:\"\";position:absolute;inset:0;z-index:-1;background:radial-gradient(80% 140% at 0% 0%,color-mix(in srgb,var(--s1) 18%,transparent),transparent 60%)}\n#dl-root .jp-mark{grid-row:span 2;width:54px;height:54px;color:var(--s1);filter:drop-shadow(0 0 10px var(--sg))}\n#dl-root .jp-mark svg{width:100%;height:100%;overflow:visible}\n#dl-root .jp-nm{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0}\n#dl-root .jp-nm b{font:900 22px/1.1 var(--serif);letter-spacing:.16em;color:#fff;text-shadow:0 0 18px var(--sg)}\n#dl-root .jp-nm span{font:600 10.5px/1 var(--mono);letter-spacing:.2em;color:color-mix(in srgb,var(--s1) 75%,#fff)}\n#dl-root .jp .jp-tone-btn{padding:2px 8px;font:600 11px/1.5 var(--sans);color:var(--s1);border:1px solid var(--ln2);background:color-mix(in srgb,var(--s1) 8%,transparent)}\n#dl-root .jp .jp-tone-btn:hover:not([disabled]){border-color:var(--s1)}\n#dl-root .jp .jp-tone-btn[disabled]{opacity:.38;cursor:not-allowed}\n#dl-root .jp-say{grid-column:2/4;min-height:1.65em;color:var(--tx2);font-size:13px}\n#dl-root .jp-say q{quotes:\"「\" \"」\";color:var(--tx)}\n#dl-root .jp-say .cur{display:inline-block;width:.45em;height:1em;margin-left:2px;vertical-align:-.12em;background:var(--s1);animation:sxBlink 1s steps(1) infinite}\n#dl-root .jp-hs{grid-row:1;grid-column:3;display:flex;gap:18px}\n#dl-root .jp-hs div{text-align:right}\n#dl-root .jp-hs b{display:block;font:700 22px/1 var(--mono);color:var(--s1);text-shadow:0 0 12px var(--sg);font-variant-numeric:tabular-nums}\n#dl-root .jp-hs b small{font-size:12px;color:var(--tx3);margin-left:2px}\n#dl-root .jp-hs span{font:600 10px/1.9 var(--mono);letter-spacing:.2em;color:var(--tx3)}\n\n#dl-root .jp-tone{padding:12px 20px 14px;background:rgba(0,0,0,.32);border-bottom:1px solid var(--ln)}\n#dl-root .jp-tone-in{display:flex;flex-direction:column;gap:10px}\n#dl-root .jp-tone-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}\n#dl-root .jp-tone label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--tx2)}\n#dl-root .jp-tone input,#dl-root .jp-tone textarea{width:100%;padding:7px 10px;font:13px/1.5 var(--sans);color:var(--tx);background:#05060a;border:1px solid var(--ln2);outline:none;border-radius:0}\n#dl-root .jp-tone input:focus,#dl-root .jp-tone textarea:focus{border-color:var(--s1)}\n#dl-root .jp-tone-pre{display:flex;flex-wrap:wrap;gap:6px}\n#dl-root .jp .jp-tone-pre button{padding:4px 10px;font:600 12px/1.4 var(--serif);color:var(--tx2);border:1px solid var(--ln2);background:rgba(255,255,255,.02)}\n#dl-root .jp .jp-tone-pre button[aria-pressed=\"true\"]{color:var(--s2);background:var(--s1);border-color:var(--s1)}\n#dl-root .jp-tone-acts{display:flex;justify-content:flex-end;gap:8px}\n#dl-root .jp .jp-tone-acts .jp-btn{min-height:34px;padding:0 14px;font-size:12px}\n\n#dl-root .jp-sec{position:relative;padding:16px 20px}\n#dl-root .jp-sec+.jp-sec{border-top:1px solid var(--ln)}\n#dl-root .jp-st{display:flex;align-items:center;gap:10px;margin:0 0 12px;font:700 11px/1 var(--mono);letter-spacing:.3em;color:color-mix(in srgb,var(--s1) 80%,#fff)}\n#dl-root .jp-st::before{content:\"\";width:14px;height:2px;background:var(--s1);box-shadow:0 0 6px var(--s1)}\n#dl-root .jp-st::after{content:\"\";flex:1;height:1px;background:linear-gradient(90deg,var(--ln2),transparent)}\n#dl-root .jp-st em{order:2;font-style:normal;font-weight:500;letter-spacing:.12em;color:var(--tx3)}\n#dl-root .jp-none{color:var(--tx3);font-size:12.5px}\n\n#dl-root .jp .jp-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 18px;font:700 13px/1 var(--serif);letter-spacing:.2em;color:var(--s1);border:1px solid var(--ln2);background:color-mix(in srgb,var(--s1) 6%,transparent);clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px);transition:background .25s,border-color .25s,color .25s,transform .15s}\n#dl-root .jp .jp-btn:hover:not([disabled]){border-color:var(--s1);background:color-mix(in srgb,var(--s1) 14%,transparent)}\n#dl-root .jp .jp-btn:active:not([disabled]){transform:translateY(1px)}\n#dl-root .jp .jp-btn.pri{color:var(--s2);background:linear-gradient(100deg,color-mix(in srgb,var(--s1) 80%,#fff),var(--s1));border-color:transparent;box-shadow:0 0 18px var(--sg)}\n#dl-root .jp .jp-btn[disabled]{opacity:.38;cursor:not-allowed;filter:saturate(.3)}\n#dl-root .jp .jp-btn svg{width:15px;height:15px}\n#dl-root .jp .jp-seg{display:inline-flex;border:1px solid var(--ln2)}\n#dl-root .jp .jp-seg button{padding:7px 14px;font:600 12px/1 var(--serif);letter-spacing:.16em;color:var(--tx2);transition:background .25s,color .25s}\n#dl-root .jp .jp-seg button[aria-pressed=\"true\"]{color:var(--s2);background:var(--s1)}\n#dl-root .jp-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 7px;font:600 11px/1.5 var(--mono);letter-spacing:.06em;color:var(--tx2);border:1px solid var(--ln2)}\n#dl-root .jp-chip[data-tier]{color:var(--c1);border-color:color-mix(in srgb,var(--c1) 45%,transparent);background:color-mix(in srgb,var(--c1) 8%,transparent)}\n\n#dl-root .jp-tks{display:grid;gap:8px}\n#dl-root .jp-tk{--kc:var(--tx3);position:relative;display:grid;grid-template-columns:26px minmax(0,1fr);background:rgba(255,255,255,.025);border:1px solid var(--ln);overflow:hidden;transition:border-color .3s,background .3s}\n#dl-root .jp-tk[data-c=\"主线\"]{--kc:var(--s1)}\n#dl-root .jp-tk[data-c=\"突发\"]{--kc:#FF9A3D}\n#dl-root .jp-tk:hover{border-color:var(--ln2);background:rgba(255,255,255,.04)}\n#dl-root .jp-tk-k{display:grid;place-items:center;writing-mode:vertical-rl;font:800 11px/1 var(--serif);letter-spacing:.4em;color:var(--s2);background:var(--kc)}\n#dl-root .jp-tk[data-c=\"日常\"] .jp-tk-k{color:var(--tx2);background:rgba(255,255,255,.06)}\n#dl-root .jp-tk[data-c=\"突发\"] .jp-tk-k{background:repeating-linear-gradient(-45deg,#FF9A3D 0 6px,#E07A1C 6px 12px)}\n#dl-root .jp-tk-b{padding:9px 12px 10px;min-width:0}\n#dl-root .jp-tk-t{display:flex;align-items:baseline;gap:10px}\n#dl-root .jp-tk-t b{font:700 14px/1.4 var(--serif);letter-spacing:.06em}\n#dl-root .jp-tk-t time{margin-left:auto;flex:none;font:600 11px/1 var(--mono);color:var(--tx3)}\n#dl-root .jp-tk-t time[data-k=\"soon\"]{color:var(--warn)}\n#dl-root .jp-tk-c{margin-top:3px;color:var(--tx2);font-size:12.5px}\n#dl-root .jp-tk-f{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:7px;font-size:11.5px;color:var(--tx3)}\n#dl-root .jp-tk-f .g{color:var(--tx)}#dl-root .jp-tk-f .g::before{content:\"奖 \";color:var(--kc);font-family:var(--mono)}\n#dl-root .jp-tk-f .l::before{content:\"罚 \";color:var(--bad);font-family:var(--mono)}\n#dl-root .jp-tk[data-s=\"已完成\"],#dl-root .jp-tk[data-s=\"已失败\"]{opacity:.55}\n#dl-root .jp-tk[data-s=\"已完成\"] .jp-tk-t b{text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--ok) 70%,transparent)}\n#dl-root .jp-tk[data-s=\"已失败\"] .jp-tk-t b{text-decoration:line-through;text-decoration-color:var(--bad)}\n#dl-root .jp-tk-stamp{position:absolute;right:12px;bottom:6px;padding:1px 6px;font:900 13px/1.3 var(--serif);letter-spacing:.3em;border:2px solid;transform:rotate(-8deg);opacity:.9}\n#dl-root .jp-tk[data-s=\"已完成\"] .jp-tk-stamp{color:var(--ok)}#dl-root .jp-tk[data-s=\"已失败\"] .jp-tk-stamp{color:var(--bad)}\n\n#dl-root .jp-lg{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}\n#dl-root .jp-rw{position:relative;padding:10px 12px 10px 15px;border:1px solid color-mix(in srgb,var(--c1,#888) 30%,transparent);background:linear-gradient(100deg,color-mix(in srgb,var(--c1,#888) 13%,transparent),transparent 70%),rgba(0,0,0,.25);overflow:hidden}\n#dl-root .jp-rw::before{content:\"\";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--c1,#888);box-shadow:0 0 10px var(--c1,#888)}\n#dl-root .jp-rw[data-tier=\"彩\"]::before{background:linear-gradient(180deg,#FF5A5F,#FFE45C,#5FD88A,#3FC1F0,#D96BFF)}\n#dl-root .jp-rw[data-tier=\"金\"]::after,#dl-root .jp-rw[data-tier=\"彩\"]::after{content:\"\";position:absolute;inset:0;background:linear-gradient(110deg,transparent 40%,rgba(255,240,190,.16) 50%,transparent 60%);background-size:250% 100%;animation:qyShine 4.4s var(--ease) infinite;pointer-events:none}\n#dl-root .jp-rw-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}\n#dl-root .jp-rw-h b{font:700 14.5px/1.35 var(--serif);color:#fff}\n#dl-root .jp-rw-t{flex:none;padding:1px 5px;font:800 10.5px/1.4 var(--mono);color:#0b0c10;background:var(--c1,#888)}\n#dl-root .jp-rw[data-tier=\"彩\"] .jp-rw-t{background:linear-gradient(90deg,#FF5A5F,#FFE45C,#3FC1F0,#D96BFF)}\n#dl-root .jp-rw-x{margin-left:auto;flex:none;padding:1px 6px;font:700 10.5px/1.4 var(--mono);letter-spacing:.08em;color:var(--s3);border:1px solid color-mix(in srgb,var(--s3) 55%,transparent);text-shadow:0 0 6px var(--s3)}\n#dl-root .jp-rw p{margin-top:4px;color:var(--tx2);font-size:12px}\n#dl-root .jp-rw-f{display:flex;align-items:center;gap:10px;margin-top:7px;font:600 10.5px/1 var(--mono);color:var(--tx3);letter-spacing:.06em;flex-wrap:wrap}\n#dl-root .jp-rw-f .to{color:var(--tx)}#dl-root .jp-rw-f .to::before{content:\"→ \";color:var(--c1,#888)}\n#dl-root .jp-rw-f .wait{margin-left:auto;display:inline-flex;align-items:center;gap:5px;color:var(--warn)}\n#dl-root .jp-rw-f .wait::before{content:\"\";width:5px;height:5px;background:var(--warn);animation:jpPulse 1.4s ease-in-out infinite}\n#dl-root .jp-rw.new{animation:jpDrop .7s var(--snap) both}\n#dl-root .jp-log{display:grid;gap:2px;margin-top:10px;padding:0;margin-bottom:0;font-size:12px;color:var(--tx3)}\n#dl-root .jp-log li{display:flex;gap:10px;list-style:none}\n#dl-root .jp-log b{font-weight:500;color:var(--tx2)}#dl-root .jp-log time{margin-left:auto;font-family:var(--mono)}\n\n#dl-root .jp-toast{position:absolute;left:50%;bottom:14px;z-index:30;max-width:calc(100% - 32px);padding:9px 16px;font:600 13px/1.4 var(--serif);letter-spacing:.06em;color:var(--s2);background:var(--s1);box-shadow:0 0 24px var(--sg);transform:translateX(-50%);animation:jpToast 2.6s var(--ease) both;pointer-events:none}\n#dl-root .jp-spark{position:absolute;z-index:25;width:4px;height:4px;background:var(--c,#fff);box-shadow:0 0 6px var(--c,#fff);pointer-events:none}\n\n#dl-root .jp-dk{display:inline-flex;align-items:center;gap:5px;padding:2px 6px;font:700 12px/1 ui-monospace,Consolas,monospace;color:var(--s1);font-variant-numeric:tabular-nums;background:transparent;border:0;cursor:pointer;white-space:nowrap}\n#dl-root .jp-dk svg{width:15px;height:15px;flex:none;filter:drop-shadow(0 0 4px var(--sg))}\n#dl-root .jp-dk small{font-weight:500;color:var(--dl-ink3,#7a8090)}\n#dl-root .jp-dk[data-k=\"dim\"]{color:var(--dl-ink3,#7a8090)}\n#dl-root .jp-dk[data-k=\"hot\"] svg{animation:jpPulse 1.6s ease-in-out infinite}\n#dl-root .jp-dk .dot{width:6px;height:6px;background:var(--s3);box-shadow:0 0 6px var(--s3)}\n\n/* ── 正文 <系统> 标签六套皮肤 ── */\n[data-dlp-theme] .sx{position:relative;max-width:560px;margin:16px auto;padding:14px 18px 16px;font:14.5px/1.75 var(--dlp-sans,system-ui,sans-serif);color:#E8ECF2;background:var(--s2);border:1px solid color-mix(in srgb,var(--s1) 45%,transparent);isolation:isolate;overflow:hidden;--dlp-on:#E8ECF2;--dlp-on2:#A9B0BF}\n[data-dlp-theme] .sx-hd{display:flex;align-items:center;gap:10px;margin-bottom:8px}\n[data-dlp-theme] .sx-ding{font:900 15px/1 var(--dlp-serif,serif);letter-spacing:.3em;color:var(--s1)}\n[data-dlp-theme] .sx-nm{font:700 13px/1 var(--dlp-serif,serif);letter-spacing:.2em;color:#fff}\n[data-dlp-theme] .sx-k{margin-left:auto;padding:4px 8px;font:600 11px/1 ui-monospace,Consolas,monospace;letter-spacing:.2em;color:var(--s2);background:var(--s1)}\n[data-dlp-theme] .qt-sx-t{margin:0 0 4px;font:800 15px/1.4 var(--dlp-serif,serif);letter-spacing:.1em;color:#fff}\n[data-dlp-theme] .qt-sx[data-cat=\"警告\"] .sx-k{background:#FF7A86!important;color:#1a0508!important}\n[data-dlp-theme] .qt-sx[data-cat=\"任务失败\"] .sx-k{background:#6f7689!important;color:#fff!important}\n[data-dlp-theme] .sx-line{margin:4px 0 0;min-height:1.5em}\n[data-dlp-theme] .sx.in{animation:sxIn .7s var(--gf-t,0s) cubic-bezier(.7,0,.2,1) both}\n[data-dlp-theme] .sx[data-sys=\"sim\"]{background:linear-gradient(180deg,rgba(8,40,52,.9),rgba(3,16,22,.94)),var(--s2);border-color:rgba(95,227,240,.55);box-shadow:0 0 24px rgba(95,227,240,.16),inset 0 0 30px rgba(95,227,240,.08)}\n[data-dlp-theme] .sx[data-sys=\"sim\"]::before{content:\"\";position:absolute;inset:0;z-index:-1;background:repeating-linear-gradient(0deg,rgba(95,227,240,.06) 0 1px,transparent 1px 3px)}\n[data-dlp-theme] .sx[data-sys=\"sim\"]::after{content:\"\";position:absolute;left:0;right:0;top:-30%;height:30%;background:linear-gradient(180deg,transparent,rgba(95,227,240,.14),transparent);animation:sxScan 3.2s linear infinite;pointer-events:none}\n[data-dlp-theme] .sx[data-sys=\"sim\"] .sx-nm::before{content:\"◇ \";color:var(--s1)}\n[data-dlp-theme] .sx[data-sys=\"sim\"].in{animation:sxGlitch .6s var(--gf-t,0s) steps(6) both}\n[data-dlp-theme] .sx[data-sys=\"pts\"]{padding-left:26px;background:linear-gradient(100deg,rgba(10,36,84,.95),rgba(3,11,28,.96));border-color:rgba(76,155,255,.5);font-family:ui-monospace,Consolas,monospace;font-size:13.5px}\n[data-dlp-theme] .sx[data-sys=\"pts\"]::before{content:\"\";position:absolute;left:9px;top:12px;bottom:12px;width:4px;background:repeating-linear-gradient(180deg,var(--s1) 0 3px,transparent 3px 7px);opacity:.7;animation:sxFlowY 1.2s linear infinite}\n[data-dlp-theme] .sx[data-sys=\"pts\"] .sx-ding{font-family:ui-monospace,Consolas,monospace;letter-spacing:.1em}\n[data-dlp-theme] .sx[data-sys=\"hero\"]{background:radial-gradient(60% 90% at 85% 0%,rgba(185,148,255,.28),transparent 70%),radial-gradient(1px 1px at 20% 30%,#fff8,transparent),radial-gradient(1px 1px at 70% 60%,#fff6,transparent),radial-gradient(1px 1px at 40% 80%,#fff7,transparent),linear-gradient(180deg,#120b26,#07040f);border:1px solid rgba(255,211,107,.45);border-top:2px solid var(--s3)}\n[data-dlp-theme] .sx[data-sys=\"hero\"] .sx-ding{color:var(--s3)}\n[data-dlp-theme] .sx[data-sys=\"hero\"] .sx-k{background:linear-gradient(90deg,var(--s3),var(--s1))}\n[data-dlp-theme] .sx[data-sys=\"hero\"]::after{content:\"\";position:absolute;right:-40px;top:-40px;width:120px;height:120px;border:1px solid rgba(255,211,107,.25);transform:rotate(45deg);box-shadow:0 0 0 10px rgba(185,148,255,.06),0 0 0 22px rgba(185,148,255,.04);animation:sxTurn 18s linear infinite;z-index:-1}\n[data-dlp-theme] .sx[data-sys=\"sign\"]{background:linear-gradient(135deg,rgba(230,181,98,.10),transparent 40%),linear-gradient(180deg,#24160a,#130b04);border:1px solid #8a6328;box-shadow:inset 0 0 0 3px #130b04,inset 0 0 0 4px rgba(230,181,98,.5)}\n[data-dlp-theme] .sx[data-sys=\"sign\"] .sx-ding,[data-dlp-theme] .sx[data-sys=\"sign\"] .sx-nm{color:var(--s3)}\n[data-dlp-theme] .sx[data-sys=\"sign\"] .sx-k{color:#2a1808;background:linear-gradient(180deg,#F4D28E,#B9852F)}\n[data-dlp-theme] .sx[data-sys=\"sign\"]::after{content:\"签\";position:absolute;right:14px;bottom:10px;z-index:-1;display:grid;place-items:center;width:46px;height:46px;font:900 26px/1 var(--dlp-serif,serif);color:rgba(230,181,98,.22);border:2px solid rgba(230,181,98,.22);transform:rotate(-10deg)}\n[data-dlp-theme] .sx[data-sys=\"sign\"].in::after{animation:sxStamp .7s .25s cubic-bezier(.7,0,.2,1) both}\n[data-dlp-theme] .sx[data-sys=\"gacha\"]{padding-top:18px;background:linear-gradient(180deg,#1a1222,#0b0810);border-color:rgba(255,179,65,.4)}\n[data-dlp-theme] .sx[data-sys=\"gacha\"]::before{content:\"\";position:absolute;left:0;right:0;top:0;height:4px;background:linear-gradient(90deg,#F4F1EA 0 16.6%,#F2D46B 0 33.3%,#C3A2F2 0 50%,#F0565E 0 66.6%,#F6D877 0 83.3%,transparent 0),conic-gradient(from var(--qa,0deg),#FF5A5F,#FFE45C,#3FC1F0,#D96BFF,#FF5A5F);animation:qyHue 4s linear infinite}\n[data-dlp-theme] .sx[data-sys=\"gacha\"]::after{content:\"\";position:absolute;inset:0;z-index:-1;background:linear-gradient(100deg,transparent 35%,rgba(255,236,190,.12),transparent 65%);transform:translateX(-100%);animation:sxSweep 3.4s cubic-bezier(.2,.7,.2,1) infinite}\n[data-dlp-theme] .sx[data-sys=\"chat\"]{background:linear-gradient(180deg,#0c201d,#061210);border-color:rgba(124,245,200,.4);border-left:3px solid var(--s1)}\n[data-dlp-theme] .sx[data-sys=\"chat\"] .sx-ding{font-size:13px;letter-spacing:.1em}\n\n@container jp (max-width:560px){\n  #dl-root .jp-hd{grid-template-columns:auto minmax(0,1fr);padding:14px 16px 12px}\n  #dl-root .jp-hs{grid-column:1/-1;grid-row:auto;justify-content:flex-start;gap:22px;padding-top:6px}\n  #dl-root .jp-hs div{text-align:left}\n  #dl-root .jp-say{grid-column:1/-1}\n  #dl-root .jp-mark{width:44px;height:44px;grid-row:span 1}\n  #dl-root .jp-nm b{font-size:19px}\n  #dl-root .jp-sec{padding:14px 16px}\n  #dl-root .jp-lg{grid-template-columns:1fr}\n  #dl-root .jp-st{flex-wrap:wrap;row-gap:5px;white-space:nowrap}\n  #dl-root .jp-st em{order:3;flex:1 0 100%;padding-left:24px;font-size:10px;letter-spacing:.06em;white-space:normal}\n  #dl-root .jp-tone-row{grid-template-columns:1fr}\n}\n#dl-root[data-motion=\"off\"] .jp *,#dl-root[data-motion=\"off\"] .jp *::before,#dl-root[data-motion=\"off\"] .jp *::after,#dl-root[data-motion=\"off\"] .jp-dk svg,[data-dlp-motion=\"off\"] .sx,[data-dlp-motion=\"off\"] .sx *,[data-dlp-motion=\"off\"] .sx::before,[data-dlp-motion=\"off\"] .sx::after{animation:none!important;transition:none!important}\n#dl-root[data-motion=\"reduced\"] .jp-rw::after,#dl-root[data-motion=\"reduced\"] .jp-say .cur,#dl-root[data-motion=\"reduced\"] .jp-dk[data-k=\"hot\"] svg,[data-dlp-motion=\"reduced\"] .sx::before,[data-dlp-motion=\"reduced\"] .sx::after{animation:none!important}\n@media (prefers-reduced-motion:reduce){#dl-root .jp *,#dl-root .jp *::before,#dl-root .jp *::after,#dl-root .jp-dk svg,[data-dlp-theme] .sx,[data-dlp-theme] .sx *,[data-dlp-theme] .sx::before,[data-dlp-theme] .sx::after{animation:none!important;transition:none!important}}\n`;\n\n  return {\n    GF, INFO, BRIDGE, CSS, TIER, esc, gfOf, mine, dayNo, daysTo, short, year, tierIn,\n    motionOf, still, frag, typeIn, roll, burst, toast, disabled, act, syncBar,\n    lockBanner, caveat, head, bindToneEditor, tasks, rewardCard, ledger, swap, dockMark,\n    parseBlock, systemBlock,\n  };\n}\n\n/* 系统页 · 诸天代打（金手指.代打）\n * 星门 + 27 位诸天主角卡墙 + 自填角色：召唤时星门开、光柱冲天；冷却时整面卡墙结霜；一局一次底牌。\n * 同时向正文登记 <系统> 与 <代打> 两个块标签。\n */\nfunction DLGF_PAGE_诸天代打(GF, INFO, BRIDGE, U) {\n  const iconPath = '<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17M3.5 12h17\" opacity=\".4\"/><path d=\"M12 7.5 16.5 12 12 16.5 7.5 12z\"/>';\n  const mark = `<svg viewBox=\"-30 -30 60 60\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.2\">\n    <g class=\"hero-mk1\"><circle r=\"26\" stroke-dasharray=\"1 4\"/><path d=\"M0-26v5M0 21v5M-26 0h5M21 0h5\"/></g>\n    <g class=\"hero-mk2\"><rect x=\"-13\" y=\"-13\" width=\"26\" height=\"26\" transform=\"rotate(45)\"/></g>\n    <circle r=\"6\" fill=\"currentColor\" stroke=\"none\" opacity=\".8\"/>\n  </svg>`;\n  const TIERS = ['白', '黄', '紫', '红', '金', '彩'];\n  const CD_TIER = (BRIDGE.data && BRIDGE.data.cdByTier) || { 白: 3, 黄: 5, 紫: 7, 红: 10, 金: 14, 彩: 20 };\n  const heroesAll = () => (BRIDGE.data && Array.isArray(BRIDGE.data.heroes) ? BRIDGE.data.heroes : []);\n  const findHero = (name) => heroesAll().find((h) => h.姓名 === name) || null;\n  const lastChar = (s) => Array.from(String(s || '?')).pop();\n\n  function stateOf(D, S) {\n    if (D.上身中) return 'on';\n    if (D.请求) return 'req';\n    const d = D.冷却至 ? U.daysTo(S && S.时空 && S.时空.外界日期, D.冷却至) : null;\n    if (d != null && d > 0) return 'cd';\n    return 'idle';\n  }\n\n  function gate(D, S) {\n    const st = stateOf(D, S);\n    const who = D.上身中 || D.请求;\n    const h = who && findHero(who.人物);\n    const hc = (h && h.主题色) || '#B994FF';\n    const cd = st === 'cd' ? U.daysTo(S && S.时空 && S.时空.外界日期, D.冷却至) : 0;\n    const maxR = 3 + ((D.加成 && D.加成.多上身) || 0);\n    const runes = '乾坤震巽坎离艮兑'.split('');\n    return `<section class=\"jp-sec hero-gt\" data-part=\"gate\" data-st=\"${st}\" style=\"--hc:${U.esc(hc)}\">\n      <div class=\"hero-door\">\n        <svg viewBox=\"-110 -110 220 220\" aria-hidden=\"true\">\n          <defs><radialGradient id=\"dl-hero-vx\"><stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\".95\"/><stop offset=\".25\" style=\"stop-color:var(--hc)\" stop-opacity=\".9\"/><stop offset=\".7\" stop-color=\"#2a1458\" stop-opacity=\".6\"/><stop offset=\"1\" stop-color=\"#000\" stop-opacity=\"0\"/></radialGradient></defs>\n          <g class=\"g1\"><circle r=\"100\" class=\"gold\"/>${Array.from({ length: 36 }, (_, i) => `<path class=\"gold\" d=\"M0-100v${i % 3 ? 4 : 9}\" transform=\"rotate(${i * 10})\"/>`).join('')}</g>\n          <g class=\"g2\">${runes.map((r, i) => `<text transform=\"rotate(${i * 45}) translate(0 -80)\">${r}</text>`).join('')}<circle r=\"70\" class=\"vi\"/></g>\n          <g class=\"g3\"><circle r=\"58\" class=\"vi\" stroke-dasharray=\"30 10 4 10\"/></g>\n          <g class=\"vx\"><circle r=\"54\" fill=\"url(#dl-hero-vx)\"/>${Array.from({ length: 6 }, (_, i) => `<path class=\"arm\" d=\"M0 0 C 18 -10 30 -30 20 -52\" transform=\"rotate(${i * 60})\"/>`).join('')}</g>\n          ${st === 'on' || st === 'req' ? `<text class=\"who\" y=\"10\">${U.esc(lastChar(who.人物))}</text>` : ''}\n        </svg>\n        <i class=\"hero-beam\" aria-hidden=\"true\"></i>\n        <i class=\"hero-frost\" aria-hidden=\"true\"></i>\n      </div>\n      <div class=\"hero-info\">\n        <h5 class=\"hero-st\">${st === 'on' ? '上身中' : st === 'req' ? '已叩门' : st === 'cd' ? '星门冷却' : '星门静候'}</h5>\n        ${st === 'on' ? `<p class=\"hero-who\"><b>${U.esc(who.人物)}</b><span>${U.esc(who.出处)} · ${U.esc(who.阶段)}${who.底牌 ? ' · 底牌降临' : ''}</span></p>\n          <p class=\"hero-rd\">${Array.from({ length: maxR }, (_, i) => `<i class=\"${i + 1 <= (who.已过轮 || 0) ? 'on' : ''}\"></i>`).join('')}<span>第 ${who.已过轮 || 0} / ${maxR} 轮 · 到点必须退场</span></p>\n          <p class=\"hero-q\">委托：${U.esc(who.委托)}</p>`\n        : st === 'req' ? `<p class=\"hero-who\"><b>${U.esc(who.人物)}</b><span>${U.esc(who.出处)} · ${U.esc(who.阶段)}${who.底牌 ? ' · 底牌召唤' : ''}</span></p><p class=\"hero-q\">委托：${U.esc(who.委托)}</p><p class=\"hero-n\">下一轮正文里，TA 会接管你的身体。</p>`\n        : st === 'cd' ? `<p class=\"hero-cd\"><b>${cd}</b><span>天后星门重开（${U.short(D.冷却至)}）</span></p><p class=\"hero-n\">${D.底牌 === '已用' ? '退场反噬未尽且底牌已用，须待冷却结束。' : '冷却中常规星门封霜；绝境下可动用一局一次的底牌召唤。'}</p>`\n        : `<p class=\"hero-n\">从下方挑选诸天主角或自填角色，写一句委托开门。单次最多上身 ${maxR} 轮，常规战力不超过承载上限。</p>`}\n        <dl class=\"hero-kv\">\n          <div><dt>承载上限</dt><dd>${D.承载上限}<small> 级</small></dd></div>\n          <div><dt>底牌</dt><dd class=\"${D.底牌 === '已用' ? 'used' : 'gold'}\">${U.esc(D.底牌)}</dd></div>\n          <div><dt>冷却缩短</dt><dd>${(D.加成 && D.加成.冷却缩短) || 0}<small> 天</small></dd></div>\n          <div><dt>多上身</dt><dd>${(D.加成 && D.加成.多上身) || 0}<small> 轮</small></dd></div>\n        </dl>\n      </div>\n    </section>`;\n  }\n\n  function wall(D, S, filterTier, pageLock) {\n    const st = stateOf(D, S);\n    const frost = st !== 'idle';\n    const cut = (D.加成 && D.加成.冷却缩短) || 0;\n    const list = heroesAll().filter((h) => !filterTier || filterTier === '全部' || h.品阶 === filterTier);\n    const cantSummon = !!pageLock || st === 'on' || st === 'req' || (st === 'cd' && D.底牌 === '已用');\n    return `<section class=\"jp-sec hero-wl\" data-part=\"wall\"${frost ? ' data-frost=\"1\"' : ''}>\n      <div class=\"hero-wl-hd\">\n        <h5 class=\"jp-st\">诸天名单<em>${heroesAll().length} 位预设 · 支持自填任意网文主角</em></h5>\n        <button type=\"button\" class=\"jp-btn hero-cus-btn\" data-custom-open ${cantSummon ? 'disabled' : ''}>+ 自填角色</button>\n      </div>\n      <div class=\"hero-filt\" role=\"group\" aria-label=\"按品阶筛选\">\n        ${['全部'].concat(TIERS).map((t) => `<button type=\"button\" data-ft=\"${t}\" aria-pressed=\"${String((filterTier || '全部') === t)}\">${t}</button>`).join('')}\n      </div>\n      <div class=\"hero-cus\" hidden>\n        <p class=\"hero-sum-h\">自填诸天角色<span>不在预设名单里的网文主角也能召</span></p>\n        <div class=\"hero-cus-grid\">\n          <label><span>人物名</span><input class=\"jp-in\" data-cf=\"人物\" maxlength=\"16\" placeholder=\"如：韩跑跑 / 孙悟空\"></label>\n          <label><span>出处作品</span><input class=\"jp-in\" data-cf=\"出处\" maxlength=\"16\" placeholder=\"作品名\"></label>\n          <label><span>所选阶段</span><input class=\"jp-in\" data-cf=\"阶段\" maxlength=\"18\" placeholder=\"如：元婴期 / 大圣期\"></label>\n          <label><span>品阶（定冷却）</span><select class=\"jp-in\" data-cf=\"品阶\">${TIERS.map((t) => `<option value=\"${t}\"${t === '金' ? ' selected' : ''}>${t}阶 · 冷却 ${Math.max(1, CD_TIER[t] - cut)} 天</option>`).join('')}</select></label>\n        </div>\n        <label class=\"hero-cus-row\"><span>性格与打法说明</span><input class=\"jp-in\" data-cf=\"说明\" maxlength=\"60\" placeholder=\"简述实力、打法或口头禅（≤60 字）\"></label>\n        <label class=\"hero-cus-row\"><span>委托</span><input class=\"jp-in\" data-cf=\"委托\" maxlength=\"40\" placeholder=\"一句话：要 TA 替你做什么\"></label>\n        <div class=\"hero-cus-act\">\n          <label class=\"hero-sum-dp\"><input type=\"checkbox\" data-cf=\"底牌\" ${D.底牌 === '已用' ? 'disabled' : ''}${st === 'cd' && D.底牌 !== '已用' ? ' checked' : ''}><span>底牌召唤：越界一招 / 冷却中也能召（一局一次${D.底牌 === '已用' ? '，已用过' : ''}）</span></label>\n          <button type=\"button\" class=\"jp-btn\" data-custom-cancel>取消</button>\n          <button type=\"button\" class=\"jp-btn pri\" data-custom-go ${cantSummon ? 'disabled' : ''}>开门召唤</button>\n        </div>\n      </div>\n      <div class=\"hero-cards\">${list.map((h) => {\n        const cd = Math.max(1, (h.冷却天数 || 14) - cut);\n        const stgs = Array.isArray(h.阶段) ? h.阶段 : [];\n        return `<button type=\"button\" class=\"hero-c\" data-n=\"${U.esc(h.姓名)}\" data-tier=\"${U.esc(h.品阶)}\" style=\"--hc:${U.esc(h.主题色 || '#B994FF')}\" aria-pressed=\"false\">\n          <i class=\"hero-c-g\" aria-hidden=\"true\">${U.esc(lastChar(h.姓名))}</i>\n          <span class=\"hero-c-t\">${U.esc(h.品阶)}</span>\n          <b>${U.esc(h.姓名)}</b>\n          <span class=\"hero-c-s\">${U.esc(h.出处)}</span>\n          <span class=\"hero-c-l\">${stgs.length} 阶段 · 冷却 ${cd} 天</span>\n          <span class=\"hero-c-p\">${U.esc(h.打法 || '')}</span>\n        </button>`;\n      }).join('')}</div>\n      <div class=\"hero-sum\" hidden>\n        <p class=\"hero-sum-h\">召唤 <b></b><span class=\"hero-sum-meta\"></span></p>\n        <label class=\"hero-sum-stg\"><span>阶段</span><select class=\"jp-in\" data-stage></select></label>\n        <label class=\"hero-sum-in\"><span>委托</span><input maxlength=\"40\" placeholder=\"一句话：要 TA 替你做什么\"></label>\n        <label class=\"hero-sum-dp\"><input type=\"checkbox\" ${D.底牌 === '已用' ? 'disabled' : ''}><span>用底牌：可越界出一招，冷却中也能召（一局一次${D.底牌 === '已用' ? '，已用过' : ''}）</span></label>\n        <button type=\"button\" class=\"jp-btn pri\" data-go ${cantSummon ? 'disabled' : ''}>开门</button>\n      </div>\n    </section>`;\n  }\n\n  function records(D) {\n    const list = (Array.isArray(D.记录) ? D.记录 : []).slice().reverse();\n    return `<section class=\"jp-sec\" data-part=\"rec\"><h5 class=\"jp-st\">代打记录<em>最多 10 条</em></h5>\n      ${list.length ? `<ol class=\"hero-rec\">${list.map((r) => `<li><b>${U.esc(r.人物)}</b><span>${U.esc(r.出处)}</span><p>${U.esc(r.委托)} → ${U.esc(r.结果)}</p><time>${U.short(r.日期)}</time></li>`).join('')}</ol>` : '<p class=\"jp-none\">还没请过谁。</p>'}</section>`;\n  }\n\n  function say(G, S) {\n    const D = G.代打 || {}, c = (G.口吻 && G.口吻.称呼) || '宿主', st = stateOf(D, S);\n    if (st === 'on') return `${D.上身中.人物}已入你身（第 ${D.上身中.已过轮} 轮）。${c}且观其出手。`;\n    if (st === 'req') return `星门已叩响，${D.请求.人物}将于下一轮降临。`;\n    if (st === 'cd') return `${c}元气未复，星门尚在封霜冷却中。`;\n    return `${c}欲借诸天哪一位的手？当前承载上限 ${D.承载上限} 级。`;\n  }\n\n  function page(S, kit) {\n    const G = S.金手指;\n    if (!G || G.类型 !== '诸天代打' || !G.代打) return null;\n    const D = G.代打;\n    const lock = U.disabled(kit);\n    const el = U.frag(`<div class=\"jp jp-in\" data-sys=\"hero\" data-motion=\"${U.motionOf(kit)}\">\n      <div class=\"hero-sky\" aria-hidden=\"true\"></div>\n      ${U.head(G, { mark, stats: [{ k: 'cap', v: D.承载上限, u: '级', label: '承载上限' }] }, kit)}\n      ${U.lockBanner(lock)}\n      ${gate(D, S)}\n      ${wall(D, S, '全部', lock)}\n      ${records(D)}\n      ${U.tasks(G, S)}\n      ${U.ledger(G)}\n      ${U.caveat()}\n    </div>`);\n    [...el.children].forEach((c, i) => c.style.setProperty('--i', String(i)));\n    U.bindToneEditor(el, G, kit);\n    bind(el, S, kit);\n    setTimeout(() => U.typeIn(el.querySelector('.jp-say'), say(G, S), kit), 120);\n    return el;\n  }\n\n  function bind(el, initialS, kit) {\n    let curS = initialS;\n    let sel = null;\n    let filterTier = '全部';\n    let busy = false;\n\n    async function doSummon(payload) {\n      if (busy) return;\n      const lock = U.disabled(kit);\n      if (lock) { U.toast(el, lock); return; }\n      busy = true;\n      const still = U.still(kit);\n      try {\n        const r = await U.act('召唤', payload, { deferRefresh: true });\n        if (!r || !r.ok) { U.toast(el, (r && r.why) || '召唤失败'); return; }\n        curS = r.stat || curS;\n        const nextG = curS.金手指, nextD = nextG.代打;\n        const g = U.swap(el, 'gate', gate(nextD, curS));\n        if (g) g.style.setProperty('--i', '0');\n        U.swap(el, 'wall', wall(nextD, curS, filterTier, null));\n        U.swap(el, 'rec', records(nextD));\n        U.typeIn(el.querySelector('.jp-say'), say(nextG, curS), kit);\n        U.toast(el, `已叩门召唤 ${r.请求.人物}（下一轮正文上身）`);\n        if (g && !still) {\n          g.classList.add('open');\n          const door = g.querySelector('.hero-door');\n          if (door) {\n            const dr = door.getBoundingClientRect(), hr = el.getBoundingClientRect();\n            U.burst(el, dr.left - hr.left + dr.width / 2, dr.top - hr.top + dr.height / 2, [r.色 || '#B994FF', '#FFD36B', '#fff'], kit, 24, 130);\n          }\n          setTimeout(() => { if (g.isConnected) g.classList.remove('open'); }, 1800);\n        }\n        setTimeout(() => U.syncBar(), still ? 0 : 900);\n      } finally {\n        busy = false;\n      }\n    }\n\n    el.addEventListener('click', (e) => {\n      const ft = e.target.closest('[data-ft]');\n      if (ft) {\n        filterTier = ft.dataset.ft;\n        sel = null;\n        const nextD = curS.金手指.代打;\n        U.swap(el, 'wall', wall(nextD, curS, filterTier, U.disabled(kit)));\n        return;\n      }\n      if (e.target.closest('[data-custom-open]')) {\n        const box = el.querySelector('.hero-cus');\n        if (box) box.hidden = !box.hidden;\n        return;\n      }\n      if (e.target.closest('[data-custom-cancel]')) {\n        const box = el.querySelector('.hero-cus');\n        if (box) box.hidden = true;\n        return;\n      }\n      if (e.target.closest('[data-custom-go]')) {\n        const box = el.querySelector('.hero-cus');\n        if (!box) return;\n        const val = (k) => { const x = box.querySelector(`[data-cf=\"${k}\"]`); return x ? x.value.trim() : ''; };\n        const dp = box.querySelector('[data-cf=\"底牌\"]');\n        doSummon({\n          自定义: true,\n          人物: val('人物'),\n          出处: val('出处'),\n          阶段: val('阶段'),\n          品阶: val('品阶'),\n          说明: val('说明'),\n          委托: val('委托'),\n          底牌: !!(dp && dp.checked),\n        });\n        return;\n      }\n      const c = e.target.closest('.hero-c');\n      if (c) {\n        const D = curS.金手指.代打;\n        const st = stateOf(D, curS);\n        if (st === 'on' || st === 'req') { U.toast(el, '已有一位在路上或正在上身'); return; }\n        sel = c.dataset.n;\n        const h = findHero(sel);\n        el.querySelectorAll('.hero-c').forEach((x) => x.setAttribute('aria-pressed', String(x === c)));\n        const box = el.querySelector('.hero-sum');\n        if (!box || !h) return;\n        box.hidden = false;\n        box.style.setProperty('--hc', h.主题色 || '#B994FF');\n        box.querySelector('.hero-sum-h b').textContent = h.姓名;\n        const meta = box.querySelector('.hero-sum-meta');\n        if (meta) meta.textContent = `${h.出处} · ${h.品阶}阶 · 冷却 ${Math.max(1, (h.冷却天数 || 14) - ((D.加成 && D.加成.冷却缩短) || 0))} 天`;\n        const stgSel = box.querySelector('[data-stage]');\n        if (stgSel) {\n          const stages = Array.isArray(h.阶段) ? h.阶段 : [];\n          stgSel.innerHTML = stages.map((s) => `<option value=\"${U.esc(s.名称)}\">${U.esc(s.名称)}（等效 ${s.等效等级} 级）</option>`).join('');\n          // 预选不超过承载上限的最高阶段\n          let pickIdx = 0;\n          stages.forEach((s, i) => { if (Number(s.等效等级) <= D.承载上限) pickIdx = i; });\n          if (stages[pickIdx]) stgSel.value = stages[pickIdx].名称;\n        }\n        if (st === 'cd') {\n          const dp = box.querySelector('.hero-sum-dp input');\n          if (dp && !dp.disabled) dp.checked = true;\n        }\n        return;\n      }\n      if (e.target.closest('[data-go]')) {\n        const box = el.querySelector('.hero-sum');\n        if (!box || !sel) { U.toast(el, '请先点选一位诸天主角'); return; }\n        const stgSel = box.querySelector('[data-stage]');\n        const dp = box.querySelector('.hero-sum-dp input');\n        doSummon({\n          人物: sel,\n          阶段: stgSel ? stgSel.value : '',\n          委托: box.querySelector('.hero-sum-in input').value.trim(),\n          底牌: !!(dp && dp.checked),\n        });\n      }\n    });\n  }\n\n  function dock(S, kit) {\n    const G = S && S.金手指;\n    if (!G || G.类型 !== '诸天代打' || !G.代打) return null;\n    const D = G.代打, st = stateOf(D, S);\n    if (st === 'cd') {\n      const d = U.daysTo(S && S.时空 && S.时空.外界日期, D.冷却至);\n      return U.dockMark('hero', iconPath, `${d}<small>天</small>`, 'dim', `诸天代打 · 冷却至 ${U.short(D.冷却至)}`, kit, INFO.页签);\n    }\n    if (st === 'on') return U.dockMark('hero', iconPath, U.esc(D.上身中.人物), 'hot', `上身中 · 第 ${D.上身中.已过轮} 轮`, kit, INFO.页签);\n    if (st === 'req') return U.dockMark('hero', iconPath, '叩门', 'hot', `已叩门：${D.请求.人物}`, kit, INFO.页签);\n    return U.dockMark('hero', iconPath, '开', '', `诸天代打 · 承载上限 ${D.承载上限} 级`, kit, INFO.页签);\n  }\n\n  // ── 正文 <代打> 块渲染器 ──\n  function renderHeroProse(body, hc, kit) {\n    const paras = String(body || '').split(/\\n+/).map((x) => x.trim()).filter(Boolean);\n    return paras.map((line) => {\n      const parts = [];\n      const re = /\\{([^}]{1,16})\\}「([^」]*)」/gu;\n      let last = 0, m;\n      while ((m = re.exec(line))) {\n        if (m.index > last) parts.push(line.slice(last, m.index));\n        parts.push(kit.h('span', { class: 'qt-dlg', style: { '--hc': hc } },\n          kit.h('b', { text: m[1] }),\n          `「${m[2]}」`));\n        last = m.index + m[0].length;\n      }\n      if (last < line.length) parts.push(line.slice(last));\n      return kit.h('p', {}, parts);\n    });\n  }\n\n  const takeoverBlock = {\n    render(seg, kit) {\n      const { meta, body } = U.parseBlock(seg.inner);\n      const st = kit && kit.env && kit.env.stat;\n      const D = st && st.金手指 && st.金手指.代打;\n      const whoName = meta.人物 || (D && D.上身中 && D.上身中.人物) || '诸天来客';\n      const h = findHero(whoName);\n      const hc = (h && h.主题色) || '#B994FF';\n      const u = D && D.上身中 && D.上身中.人物 === whoName ? D.上身中 : null;\n      const t = kit && typeof kit.playAt === 'function' ? kit.playAt() : null;\n      return kit.h('section', {\n        class: 'qt-blk qt-hero' + (t != null ? ' in' : ''),\n        style: { '--hc': hc, ...(t != null ? { '--gf-t': `-${t.toFixed(2)}s` } : {}) },\n      },\n      kit.h('i', { class: 'qt-hero-g', 'aria-hidden': 'true', text: lastChar(whoName) }),\n      kit.h('i', { class: 'qt-hero-bar', 'aria-hidden': 'true' }),\n      kit.h('header', {},\n        kit.h('span', { class: 'qt-k', text: u && u.底牌 ? '底牌上身' : '上身' }),\n        kit.h('b', { text: whoName }),\n        kit.h('span', { text: [meta.出处, meta.阶段].filter(Boolean).join(' · ') }),\n        u ? kit.h('em', { text: `第 ${u.已过轮} 轮` }) : null),\n      kit.h('div', { class: 'qt-body' }, renderHeroProse(body, hc, kit)));\n    },\n  };\n\n  const pageCss = `\n#dl-root .jp[data-sys=\"hero\"]{background:radial-gradient(70% 50% at 80% 0%,rgba(185,148,255,.16),transparent 60%),radial-gradient(60% 40% at 0% 100%,rgba(255,211,107,.06),transparent 70%),linear-gradient(180deg,#0e0920,#05030c)}\n#dl-root .hero-sky{position:absolute;inset:0;z-index:-1;pointer-events:none;background-image:radial-gradient(1px 1px at 12% 18%,#fff9,transparent),radial-gradient(1px 1px at 33% 62%,#fff7,transparent),radial-gradient(1.4px 1.4px at 58% 22%,#FFD36Bcc,transparent),radial-gradient(1px 1px at 74% 70%,#fff8,transparent),radial-gradient(1px 1px at 88% 34%,#d9c8ffaa,transparent),radial-gradient(1.2px 1.2px at 22% 84%,#fff6,transparent),radial-gradient(1px 1px at 48% 92%,#fff6,transparent),radial-gradient(1px 1px at 92% 88%,#FFD36B99,transparent);background-size:340px 340px;animation:heroDrift 60s linear infinite}\n@keyframes heroDrift{to{background-position:340px 170px}}\n#dl-root .jp[data-sys=\"hero\"] .jp-hd{border-bottom-color:rgba(255,211,107,.25)}\n#dl-root .jp[data-sys=\"hero\"] .jp-nm b{color:#FFE7A8}\n#dl-root .hero-mk1{transform-origin:0 0;animation:jpSpin 30s linear infinite}#dl-root .hero-mk2{transform-origin:0 0;animation:jpSpin 12s linear infinite reverse}\n#dl-root .hero-gt{display:grid;grid-template-columns:220px 1fr;gap:22px;align-items:center}\n#dl-root .hero-door{position:relative;aspect-ratio:1}\n#dl-root .hero-door svg{position:relative;z-index:1;width:100%;height:100%;overflow:visible}\n#dl-root .hero-door .gold{fill:none;stroke:#FFD36B;stroke-width:1;opacity:.75}\n#dl-root .hero-door .vi{fill:none;stroke:#B994FF;stroke-width:1;opacity:.55}\n#dl-root .hero-door text{font:700 12px var(--serif);fill:#d9c8ff;text-anchor:middle;opacity:.7}\n#dl-root .hero-door .g1{transform-origin:0 0;animation:jpSpin 50s linear infinite}\n#dl-root .hero-door .g2{transform-origin:0 0;animation:jpSpin 34s linear infinite reverse}\n#dl-root .hero-door .g3{transform-origin:0 0;animation:jpSpin 14s linear infinite}\n#dl-root .hero-door .vx{transform-origin:0 0;animation:jpSpin 9s linear infinite;opacity:.45;transition:opacity .6s}\n#dl-root .hero-door .arm{fill:none;stroke:#fff;stroke-width:1.2;opacity:.35}\n#dl-root .hero-door .who{font:900 44px var(--serif);fill:#fff;opacity:1;filter:drop-shadow(0 0 10px var(--hc));animation:heroWho 2.4s ease-in-out infinite}\n@keyframes heroWho{50%{opacity:.75}}\n#dl-root .hero-gt[data-st=\"req\"] .vx,#dl-root .hero-gt[data-st=\"on\"] .vx{opacity:1;animation-duration:3s}\n#dl-root .hero-gt[data-st=\"on\"] .g3{animation-duration:4s}\n#dl-root .hero-beam{position:absolute;left:50%;bottom:50%;z-index:0;width:60px;height:0;margin-left:-30px;background:linear-gradient(0deg,var(--hc),color-mix(in srgb,var(--hc) 40%,transparent) 40%,transparent);filter:blur(6px);opacity:0;pointer-events:none}\n#dl-root .hero-gt[data-st=\"on\"] .hero-beam,#dl-root .hero-gt[data-st=\"req\"] .hero-beam{height:120%;opacity:.45;animation:heroBeam 2.6s ease-in-out infinite}\n#dl-root .hero-gt.open .hero-beam{animation:heroOpen 1.8s cubic-bezier(.2,.7,.2,1) both}\n@keyframes heroBeam{50%{opacity:.7;width:76px;margin-left:-38px}}\n@keyframes heroOpen{0%{height:0;opacity:0;width:20px;margin-left:-10px}25%{height:500px;opacity:1;width:100px;margin-left:-50px;filter:blur(3px)}100%{height:120%;opacity:.45;width:60px;margin-left:-30px}}\n#dl-root .hero-frost{position:absolute;inset:6%;z-index:2;border-radius:50%;opacity:0;pointer-events:none;background:radial-gradient(circle,rgba(200,230,255,.08),rgba(170,210,255,.28) 70%,transparent 72%),repeating-conic-gradient(from 10deg,rgba(220,240,255,.22) 0 2deg,transparent 2deg 30deg);transition:opacity .7s}\n#dl-root .hero-gt[data-st=\"cd\"] .hero-frost{opacity:1}\n#dl-root .hero-gt[data-st=\"cd\"] .hero-door svg{filter:grayscale(.7) brightness(.7) hue-rotate(40deg)}\n#dl-root .hero-st{margin:0;font:900 21px/1.1 var(--serif);letter-spacing:.26em;color:#FFE7A8;text-shadow:0 0 16px rgba(255,211,107,.4)}\n#dl-root .hero-gt[data-st=\"cd\"] .hero-st{color:#bfe0ff;text-shadow:0 0 16px rgba(160,210,255,.5)}\n#dl-root .hero-gt[data-st=\"on\"] .hero-st,#dl-root .hero-gt[data-st=\"req\"] .hero-st{color:var(--hc);text-shadow:0 0 16px var(--hc)}\n#dl-root .hero-who{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:8px 0 0}\n#dl-root .hero-who b{font:900 19px/1 var(--serif);color:#fff}#dl-root .hero-who span{font:600 11.5px var(--mono);color:rgba(244,239,230,.72)}\n#dl-root .hero-rd{display:flex;align-items:center;gap:4px;margin:8px 0 0;font-size:11.5px;color:rgba(244,239,230,.6)}\n#dl-root .hero-rd i{width:16px;height:6px;background:rgba(255,255,255,.1);transform:skewX(-20deg)}\n#dl-root .hero-rd i.on{background:var(--hc);box-shadow:0 0 6px var(--hc)}\n#dl-root .hero-rd span{margin-left:8px}\n#dl-root .hero-q{margin:6px 0 0;font:13px/1.6 var(--serif);color:#f4efe6}\n#dl-root .hero-n{margin:6px 0 0;font-size:12.5px;color:rgba(244,239,230,.72)}\n#dl-root .hero-cd{display:flex;align-items:baseline;gap:8px;margin:8px 0 0}\n#dl-root .hero-cd b{font:800 38px/1 var(--mono);color:#bfe0ff;text-shadow:0 0 14px rgba(160,210,255,.6)}\n#dl-root .hero-cd span{color:rgba(244,239,230,.72);font-size:12.5px}\n#dl-root .hero-kv{display:grid;grid-template-columns:repeat(4,auto);justify-content:start;gap:4px 20px;margin:12px 0 0;padding-top:10px;border-top:1px solid rgba(255,211,107,.18)}\n#dl-root .hero-kv dt{font:600 10px/1.6 var(--mono);letter-spacing:.18em;color:rgba(244,239,230,.52)}\n#dl-root .hero-kv dd{margin:0;font:700 15px/1.2 var(--mono);color:#fff}#dl-root .hero-kv dd small{font-size:11px;color:rgba(244,239,230,.52)}\n#dl-root .hero-kv dd.gold{color:#FFD36B;text-shadow:0 0 10px rgba(255,211,107,.6)}#dl-root .hero-kv dd.used{color:rgba(244,239,230,.45);text-decoration:line-through}\n#dl-root .hero-wl-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}\n#dl-root .hero-wl-hd .jp-st{margin:0;flex:1}\n#dl-root .hero-cus-btn{height:26px;padding:0 10px;font-size:11.5px}\n#dl-root .hero-filt{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px}\n#dl-root .hero-filt button{height:24px;padding:0 10px;border:1px solid rgba(185,148,255,.28);border-radius:3px;background:rgba(16,10,32,.6);color:rgba(244,239,230,.75);font:600 11px/1 var(--mono);cursor:pointer}\n#dl-root .hero-filt button[aria-pressed=\"true\"]{border-color:#FFD36B;color:#0e0920;background:#FFD36B}\n#dl-root .hero-cus{margin-bottom:12px;padding:12px;border:1px solid rgba(185,148,255,.45);border-radius:3px;background:rgba(18,12,38,.85);display:grid;gap:8px}\n#dl-root .hero-cus[hidden]{display:none}\n#dl-root .hero-cus-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}\n#dl-root .hero-cus label{display:grid;gap:4px;font-size:11px;color:rgba(244,239,230,.72)}\n#dl-root .hero-cus-act{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-end}\n#dl-root .hero-cus-act .hero-sum-dp{margin-right:auto}\n#dl-root .hero-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(146px,1fr));gap:8px}\n#dl-root .hero-c{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:140px;padding:10px 11px;text-align:left;border:1px solid color-mix(in srgb,var(--hc) 35%,transparent);border-radius:3px;background:linear-gradient(170deg,color-mix(in srgb,var(--hc) 20%,#0b0718),#07040f 70%);overflow:hidden;cursor:pointer;transition:transform .25s,border-color .25s,box-shadow .25s}\n#dl-root .hero-c::before{content:\"\";position:absolute;left:0;right:0;top:0;height:2px;background:var(--hc);box-shadow:0 0 10px var(--hc)}\n#dl-root .hero-c:hover{transform:translateY(-2px);border-color:var(--hc);box-shadow:0 8px 20px -8px var(--hc)}\n#dl-root .hero-c[aria-pressed=\"true\"]{border-color:var(--hc);box-shadow:0 0 0 1px var(--hc),0 0 22px -4px var(--hc)}\n#dl-root .hero-c-g{position:absolute;right:-6px;bottom:-22px;z-index:-1;font:900 96px/1 var(--serif);font-style:normal;color:transparent;-webkit-text-stroke:1px color-mix(in srgb,var(--hc) 55%,transparent);opacity:.55}\n#dl-root .hero-c-t{padding:1px 5px;font:800 10px/1.4 var(--mono);color:#0b0b10;background:var(--c1,#ccc);border-radius:2px}\n#dl-root .hero-c b{margin-top:4px;font:900 16px/1.2 var(--serif);letter-spacing:.08em;color:#fff;text-shadow:0 0 10px var(--hc)}\n#dl-root .hero-c-s{font:600 11px/1.4 var(--serif);color:var(--hc)}\n#dl-root .hero-c-l{font:500 10.5px/1.4 var(--mono);color:rgba(244,239,230,.58)}\n#dl-root .hero-c-p{margin-top:auto;padding-top:5px;font-size:11px;line-height:1.45;color:rgba(244,239,230,.72);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}\n#dl-root .hero-wl[data-frost] .hero-c{filter:saturate(.3) brightness(.72)}\n#dl-root .hero-sum{display:grid;grid-template-columns:1fr auto;gap:8px 14px;align-items:center;margin-top:12px;padding:12px 14px;border:1px solid var(--hc);border-radius:3px;background:linear-gradient(90deg,color-mix(in srgb,var(--hc) 14%,transparent),rgba(10,6,22,.85))}\n#dl-root .hero-sum[hidden]{display:none}\n#dl-root .hero-sum-h{margin:0;grid-column:1/-1;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;font:700 13px/1.3 var(--serif);color:rgba(244,239,230,.75)}\n#dl-root .hero-sum-h b{color:var(--hc);font-size:16px}\n#dl-root .hero-sum-h span{font:500 11px var(--mono);color:rgba(244,239,230,.58)}\n#dl-root .hero-sum-stg,#dl-root .hero-sum-in{display:flex;align-items:center;gap:8px;font-size:12px;color:rgba(244,239,230,.75)}\n#dl-root .hero-sum-stg select{flex:1;min-width:0}\n#dl-root .hero-sum-in{border-bottom:1px solid color-mix(in srgb,var(--hc) 50%,transparent)}\n#dl-root .hero-sum-in span{font:700 12px var(--serif);letter-spacing:.16em;color:var(--hc);flex:none}\n#dl-root .hero-sum-in input{flex:1;min-width:0;padding:6px 0;font:13.5px var(--serif);color:#fff;background:none;border:0;outline:0}\n#dl-root .hero-sum-dp{display:flex;align-items:center;gap:8px;font-size:12px;color:#FFD36B;cursor:pointer}\n#dl-root .hero-sum-dp input{accent-color:#FFD36B}\n#dl-root .hero-sum .jp-btn.pri{grid-row:2/5;grid-column:2;--s1:var(--hc);--s2:#0b0718;--sg:var(--hc);min-height:48px;padding:0 22px}\n#dl-root .hero-rec{display:grid;gap:5px;margin:0;padding:0;list-style:none}\n#dl-root .hero-rec li{display:grid;grid-template-columns:auto auto 1fr auto;gap:10px;align-items:baseline;font-size:12px;color:rgba(244,239,230,.58)}\n#dl-root .hero-rec b{font:700 13px var(--serif);color:#FFE7A8}#dl-root .hero-rec p{margin:0;color:rgba(244,239,230,.78)}#dl-root .hero-rec time{font-family:var(--mono)}\n@container jp (max-width:560px){\n#dl-root .hero-gt{grid-template-columns:120px 1fr;gap:14px;align-items:start}\n#dl-root .hero-kv{grid-template-columns:repeat(2,auto);grid-column:1/-1}\n#dl-root .hero-cards{grid-template-columns:repeat(2,1fr)}\n#dl-root .hero-cus-grid{grid-template-columns:1fr}\n#dl-root .hero-sum{grid-template-columns:1fr}#dl-root .hero-sum .jp-btn.pri{grid-row:auto;grid-column:auto}\n#dl-root .hero-rec li{grid-template-columns:auto 1fr auto}#dl-root .hero-rec li span{display:none}\n}\n#dl-root:is([data-motion=\"reduced\"],[data-motion=\"off\"]) .hero-sky,\n#dl-root:is([data-motion=\"reduced\"],[data-motion=\"off\"]) .hero-door g,\n#dl-root:is([data-motion=\"reduced\"],[data-motion=\"off\"]) .hero-beam{animation:none!important}\n\n/* 正文 <代打> 块 */\n[data-dlp-theme] .qt-hero{position:relative;overflow:hidden;margin:16px 0;padding:14px 18px 14px 26px;border:1px solid color-mix(in srgb,var(--hc,#B994FF) 42%,transparent);border-radius:3px;background:linear-gradient(100deg,color-mix(in srgb,var(--hc,#B994FF) 16%,#0b0812),#08060d 62%);isolation:isolate}\n[data-dlp-theme] .qt-hero-bar{position:absolute;left:0;top:0;bottom:0;width:5px;background:linear-gradient(0deg,var(--hc,#B994FF),#fff 50%,var(--hc,#B994FF));background-size:100% 200%;box-shadow:0 0 16px var(--hc,#B994FF);animation:qtHeroBar 2.2s linear infinite}\n@keyframes qtHeroBar{to{background-position:0 -200%}}\n[data-dlp-theme] .qt-hero-g{position:absolute;right:-8px;bottom:-32px;z-index:-1;font:900 150px/1 var(--dlp-serif,serif);font-style:normal;color:transparent;-webkit-text-stroke:1.5px color-mix(in srgb,var(--hc,#B994FF) 45%,transparent);opacity:.6;pointer-events:none}\n[data-dlp-theme] .qt-hero header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}\n[data-dlp-theme] .qt-hero .qt-k{padding:2px 7px;font:800 10.5px/1.4 ui-monospace,Consolas,monospace;color:#0b0812;background:var(--hc,#B994FF);letter-spacing:.22em;border-radius:2px}\n[data-dlp-theme] .qt-hero header b{font:900 18px/1 var(--dlp-serif,serif);letter-spacing:.12em;color:#fff;text-shadow:0 0 10px var(--hc,#B994FF)}\n[data-dlp-theme] .qt-hero header span:not(.qt-k){font:600 11.5px/1 ui-monospace,Consolas,monospace;color:var(--hc,#B994FF)}\n[data-dlp-theme] .qt-hero header em{margin-left:auto;padding:2px 7px;font:700 10.5px/1.4 ui-monospace,Consolas,monospace;font-style:normal;color:#0b0812;background:var(--hc,#B994FF);border-radius:2px}\n[data-dlp-theme] .qt-hero .qt-body p{margin:6px 0;color:#e6e1ee;line-height:1.78}\n[data-dlp-theme] .qt-hero .qt-dlg{color:#fff}[data-dlp-theme] .qt-hero .qt-dlg b{color:var(--hc,#B994FF);margin-right:2px}\n:is([data-dlp-motion=\"reduced\"],[data-dlp-motion=\"off\"]) .qt-hero-bar{animation:none!important}\n@media (prefers-reduced-motion:reduce){[data-dlp-theme] .qt-hero-bar{animation:none!important}}\n`;\n\n  return {\n    css: U.CSS + pageCss,\n    blocks: { 系统: U.systemBlock, 代打: takeoverBlock },\n    bar: { tab: INFO.页签, iconPath, when: U.mine, page, dock },\n  };\n}\n\nreturn DLGF_PAGE_诸天代打(GF, INFO, BRIDGE, DLGF_SHARED(GF, INFO, BRIDGE));";
+const GF_PAGE = "/* 金手指 · 主页面代码的共用部分（状态栏系统页外壳 + 正文 <系统> 六皮标签）\n * build.py 把 本文件 + 页面/<类型>.js 拼起来，末尾加一句 return DLGF_PAGE_<类型>(GF, INFO, BRIDGE, DLGF_SHARED(GF, INFO, BRIDGE))，\n * 整段由金手指脚本在主页面里用 new Function('GF', 'INFO', 'BRIDGE', 代码) 执行。\n * 视觉红线：无朱砂主色、无大圆角（≤4px）、无 emoji 图标、无远程资源、三档动效（full / reduced→lite / off）+ prefers-reduced-motion。\n */\nfunction DLGF_SHARED(GF, INFO, BRIDGE) {\n  const esc = (s) => String(s == null ? '' : s).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\n  const TIER = ['彩', '金', '红', '紫', '黄', '白'];\n  const SYS_KEY = { 未来模拟器: 'sim', 深蓝加点: 'pts', 诸天代打: 'hero', 签到打卡: 'sign', 抽奖: 'gacha', 跨时代聊天群: 'chat' };\n  const gfOf = (st) => (st && st.金手指 && typeof st.金手指 === 'object' ? st.金手指 : null);\n  const mine = (st) => { const g = gfOf(st); return !!g && g.类型 === GF; };\n\n  function dayNo(s) {\n    const m = /(前)?(\\d{1,9})年(\\d{1,2})月(\\d{1,2})日/u.exec(String(s || ''));\n    if (!m) return null;\n    const y0 = (m[1] ? -1 : 1) * Number(m[2]), mo = Number(m[3]), d = Number(m[4]);\n    const y = y0 - (mo <= 2 ? 1 : 0), era = Math.floor(y / 400), yoe = y - era * 400;\n    const doy = Math.floor((153 * ((mo + 9) % 12) + 2) / 5) + d - 1;\n    return era * 146097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;\n  }\n  const daysTo = (from, to) => { const a = dayNo(from), b = dayNo(to); return a == null || b == null ? null : b - a; };\n  const short = (s) => { const m = /(\\d{1,2})月(\\d{1,2})日/u.exec(String(s || '')); return m ? `${m[1].padStart(2, '0')}.${m[2].padStart(2, '0')}` : '—'; };\n  const year = (s) => { const m = /(前)?(\\d{1,9})年/u.exec(String(s || '')); return m ? (m[1] ? '前' : '') + m[2] : '—'; };\n  const tierIn = (text) => { const m = /([彩金红紫黄白])阶/u.exec(String(text || '')); return m ? m[1] : null; };\n\n  function motionOf(kit) {\n    const raw = (kit && kit.motion) || (document.documentElement.dataset.dlMotion) || 'full';\n    if (raw === 'off') return 'off';\n    try { if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 'off'; } catch (_) { /* ignore */ }\n    return raw === 'reduced' || raw === 'lite' ? 'lite' : 'full';\n  }\n  const still = (kit) => motionOf(kit) !== 'full';\n\n  function frag(html) {\n    const t = document.createElement('template');\n    t.innerHTML = String(html || '').trim();\n    return t.content.firstElementChild;\n  }\n\n  function typeIn(el, text, kit, speed = 26) {\n    if (!el) return;\n    if (el._typing) { clearInterval(el._typing); el._typing = null; }\n    const s = String(text || '');\n    if (still(kit)) { el.innerHTML = `<q>${esc(s)}</q>`; return; }\n    let i = 0;\n    const q = document.createElement('q');\n    const cur = document.createElement('i');\n    cur.className = 'cur';\n    el.replaceChildren(q, cur);\n    el._typing = setInterval(() => {\n      if (!el.isConnected) { clearInterval(el._typing); el._typing = null; return; }\n      i += 1;\n      q.textContent = s.slice(0, i);\n      if (i >= s.length) {\n        clearInterval(el._typing); el._typing = null;\n        setTimeout(() => { if (cur.isConnected) cur.remove(); }, 1600);\n      }\n    }, speed);\n  }\n\n  function roll(el, to, kit, ms = 700) {\n    if (!el) return;\n    let tn = [...el.childNodes].find((n) => n.nodeType === 3);\n    if (!tn) tn = el.insertBefore(document.createTextNode(''), el.firstChild);\n    const from = Number(el.dataset.v != null ? el.dataset.v : parseFloat(tn.textContent)) || 0;\n    el.dataset.v = String(to);\n    if (still(kit) || from === to) { tn.textContent = String(to); return; }\n    const t0 = performance.now();\n    const step = () => {\n      if (!el.isConnected) return;\n      const p = Math.min(1, (performance.now() - t0) / ms);\n      tn.textContent = String(Math.round(from + (to - from) * (1 - Math.pow(1 - p, 3))));\n      if (p < 1) setTimeout(step, 16);\n    };\n    step();\n  }\n\n  function burst(host, x, y, colors, kit, n = 18, spread = 90) {\n    if (still(kit) || !host || !host.isConnected) return;\n    const cols = colors && colors.length ? colors : ['#fff'];\n    for (let i = 0; i < n; i += 1) {\n      const s = document.createElement('i');\n      s.className = 'jp-spark';\n      s.style.left = x + 'px';\n      s.style.top = y + 'px';\n      s.style.setProperty('--c', cols[i % cols.length]);\n      host.appendChild(s);\n      const a = Math.random() * Math.PI * 2;\n      const r = spread * (0.4 + Math.random() * 0.8);\n      if (s.animate) {\n        s.animate([\n          { transform: 'translate(-50%,-50%) scale(1)', opacity: 1 },\n          { transform: `translate(calc(-50% + ${Math.cos(a) * r}px), calc(-50% + ${Math.sin(a) * r}px)) scale(.2)`, opacity: 0 },\n        ], { duration: 700 + Math.random() * 500, easing: 'cubic-bezier(.2,.7,.2,1)' }).onfinish = () => s.remove();\n      } else {\n        setTimeout(() => s.remove(), 400);\n      }\n    }\n  }\n\n  function toast(root, msg) {\n    if (!root) return;\n    root.querySelectorAll('.jp-toast').forEach((t) => t.remove());\n    const t = document.createElement('div');\n    t.className = 'jp-toast';\n    t.setAttribute('role', 'status');\n    t.textContent = String(msg || '');\n    root.appendChild(t);\n    setTimeout(() => { if (t.isConnected) t.remove(); }, 2700);\n  }\n\n  const disabled = (kit) => (BRIDGE && typeof BRIDGE.disabled === 'function' ? BRIDGE.disabled(kit) : '');\n  const act = (action, payload, opts) => (BRIDGE && typeof BRIDGE.act === 'function'\n    ? BRIDGE.act(action, payload, opts)\n    : Promise.resolve({ ok: false, why: '金手指写入桥不可用' }));\n  const syncBar = () => { if (BRIDGE && typeof BRIDGE.syncBar === 'function') BRIDGE.syncBar(); };\n\n  function lockBanner(reason) {\n    return reason ? `<div class=\"jp-lock\" role=\"note\">${esc(reason)}</div>` : '';\n  }\n\n  function caveat(extra) {\n    const text = extra || '面板操作写入最新 AI 楼层；重新生成或右滑这一层时，本层做过的签到、抽奖、加点等操作会一并撤销。';\n    return `<p class=\"jp-caveat\">${esc(text)}</p>`;\n  }\n\n  // ── 页头（含随时改口吻入口） ──\n  function head(G, o, kit) {\n    const tone = (G && G.口吻) || {};\n    const lock = disabled(kit);\n    return `<header class=\"jp-hd\">\n      <div class=\"jp-mark\" aria-hidden=\"true\">${o.mark || ''}</div>\n      <div class=\"jp-nm\"><b>${esc(tone.名字 || o.名字 || INFO.默认名 || '系统')}</b><span>${esc(G.类型)}${tone.预设 ? ' · ' + esc(tone.预设) : ' · 自定口吻'}</span><button type=\"button\" class=\"jp-tone-btn\" data-tone-toggle ${lock ? 'disabled' : ''}>改口吻</button></div>\n      <div class=\"jp-hs\">${(o.stats || []).map((s) => `<div><b data-k=\"${esc(s.k)}\">${esc(s.v)}${s.u ? `<small>${esc(s.u)}</small>` : ''}</b><span>${esc(s.label)}</span></div>`).join('')}</div>\n      <p class=\"jp-say\" aria-live=\"polite\"></p>\n    </header><div class=\"jp-tone\" data-part=\"tone\" hidden></div>`;\n  }\n\n  function bindToneEditor(root, G, kit) {\n    const btn = root.querySelector('[data-tone-toggle]');\n    const box = root.querySelector('[data-part=\"tone\"]');\n    if (!btn || !box) return;\n    const isChat = G.类型 === '跨时代聊天群' || !!(INFO && INFO.口吻预设 === '群主机器人');\n    const presets = Array.isArray(INFO && INFO.口吻预设)\n      ? INFO.口吻预设\n      : ((BRIDGE && BRIDGE.tones && (isChat ? BRIDGE.tones.群主机器人 : BRIDGE.tones.系统)) || []);\n    let open = false;\n    function renderBox() {\n      if (!open) { box.hidden = true; box.replaceChildren(); return; }\n      const tone = G.口吻 || {};\n      box.hidden = false;\n      box.innerHTML = `<div class=\"jp-tone-in\">\n        <div class=\"jp-tone-row\">\n          <label><span>${isChat ? '机器人名' : '系统名'}</span><input type=\"text\" data-tk=\"名字\" maxlength=\"8\" value=\"${esc(tone.名字 || '')}\"></label>\n          <label><span>称呼${isChat ? '群友' : '你'}</span><input type=\"text\" data-tk=\"称呼\" maxlength=\"8\" value=\"${esc(tone.称呼 || '')}\"></label>\n        </div>\n        ${presets.length ? `<div class=\"jp-tone-pre\">${presets.map((p, i) => `<button type=\"button\" data-tp=\"${i}\" aria-pressed=\"${String(tone.预设 === p.预设)}\">${esc(p.预设)}</button>`).join('')}</div>` : ''}\n        <label class=\"jp-tone-desc\"><span>性格与说话方式</span><textarea data-tk=\"描述\" maxlength=\"120\" rows=\"2\">${esc(tone.描述 || '')}</textarea></label>\n        <div class=\"jp-tone-acts\">\n          <button type=\"button\" class=\"jp-btn\" data-tone-cancel>取消</button>\n          <button type=\"button\" class=\"jp-btn pri\" data-tone-save>保存口吻</button>\n        </div>\n      </div>`;\n      let curPreset = tone.预设 || null;\n      const nmIn = box.querySelector('[data-tk=\"名字\"]');\n      const callIn = box.querySelector('[data-tk=\"称呼\"]');\n      const descIn = box.querySelector('[data-tk=\"描述\"]');\n      box.querySelectorAll('[data-tp]').forEach((b) => b.addEventListener('click', () => {\n        const p = presets[Number(b.dataset.tp)];\n        if (!p) return;\n        curPreset = p.预设;\n        nmIn.value = (isChat ? p.名字 : p.自称) || nmIn.value;\n        callIn.value = p.称呼 || callIn.value;\n        descIn.value = p.描述 || '';\n        box.querySelectorAll('[data-tp]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));\n      }));\n      descIn.addEventListener('input', () => {\n        curPreset = null;\n        box.querySelectorAll('[data-tp]').forEach((x) => x.setAttribute('aria-pressed', 'false'));\n      });\n      box.querySelector('[data-tone-cancel]').addEventListener('click', () => { open = false; renderBox(); });\n      box.querySelector('[data-tone-save]').addEventListener('click', async () => {\n        const r = await act('改口吻', { 名字: nmIn.value, 称呼: callIn.value, 预设: curPreset, 描述: descIn.value });\n        if (!r.ok) { toast(root, r.why || '没存上'); return; }\n        open = false;\n        toast(root, '口吻已更新，下一轮正文起生效');\n      });\n    }\n    btn.addEventListener('click', () => {\n      if (btn.disabled) return;\n      open = !open;\n      renderBox();\n    });\n  }\n\n  // ── 任务 ──\n  function tasks(G, S) {\n    const list = Array.isArray(G.任务) ? G.任务 : [];\n    const on = list.filter((t) => t.状态 === '进行中').length;\n    const today = S && S.时空 && S.时空.外界日期;\n    return `<section class=\"jp-sec\" data-part=\"tasks\"><h5 class=\"jp-st\">任务<em>进行中 ${on}/3</em></h5>\n      ${list.length ? `<div class=\"jp-tks\">${list.map((t) => {\n        const d = t.期限 === '不限' ? null : daysTo(today, t.期限);\n        const due = t.期限 === '不限' ? '不限期' : d == null ? short(t.期限) : d < 0 ? '已过期' : d === 0 ? '今日截止' : `剩 ${d} 天`;\n        const tier = tierIn(t.奖励);\n        return `<article class=\"jp-tk\" data-c=\"${esc(t.类别)}\" data-s=\"${esc(t.状态)}\">\n          <span class=\"jp-tk-k\">${esc(t.类别)}</span>\n          <div class=\"jp-tk-b\">\n            <div class=\"jp-tk-t\"><b>${esc(t.标题)}</b>${t.状态 === '进行中' ? `<time data-k=\"${d != null && d <= 1 ? 'soon' : ''}\">${esc(due)}</time>` : ''}</div>\n            <p class=\"jp-tk-c\">${esc(t.内容)}</p>\n            <div class=\"jp-tk-f\"><span class=\"g\"${tier ? ` data-tier=\"${tier}\" style=\"color:var(--c1)\"` : ''}>${esc(t.奖励)}</span>${t.失败 && t.失败 !== '无' ? `<span class=\"l\">${esc(t.失败)}</span>` : ''}</div>\n          </div>\n          ${t.状态 !== '进行中' ? `<span class=\"jp-tk-stamp\">${t.状态 === '已完成' ? '完成' : '失败'}</span>` : ''}\n        </article>`;\n      }).join('')}</div>` : `<p class=\"jp-none\">${esc((G.口吻 && G.口吻.名字) || '系统')}还没发任务。</p>`}\n    </section>`;\n  }\n\n  // ── 待入账 ──\n  function rewardCard(r, cls = '') {\n    const cross = r.出处 && r.出处 !== '斗罗';\n    const qty = Number(r.数量) > 1 ? ` ×${Math.round(Number(r.数量))}` : '';\n    return `<article class=\"jp-rw ${cls}\"${r.品阶 ? ` data-tier=\"${esc(r.品阶)}\"` : ''}>\n      <div class=\"jp-rw-h\">${r.品阶 ? `<span class=\"jp-rw-t\">${esc(r.品阶)}</span>` : ''}<b>${esc(r.名称)}${esc(qty)}</b>${cross ? `<span class=\"jp-rw-x\">${r.彩蛋 ? '彩蛋 · ' : '跨界 · '}${esc(r.出处)}</span>` : ''}</div>\n      ${r.说明 ? `<p>${esc(r.说明)}</p>` : ''}\n      <div class=\"jp-rw-f\"><span class=\"to\">${esc(r.落点 || '其他')}</span><span>${esc(r.来源 || '')} · ${short(r.日期)}</span>${r.状态 === '待入账' ? '<span class=\"wait\">等正文入账</span>' : ''}</div>\n    </article>`;\n  }\n\n  function ledger(G, freshCount = 0) {\n    // 待入账按时间追加在末尾，显示时最新排最前\n    const list = (Array.isArray(G.待入账) ? G.待入账 : []).filter((r) => r.状态 === '待入账').slice().reverse();\n    const log = Array.isArray(G.入账记录) ? G.入账记录 : [];\n    const autoList = Array.isArray(G.直入摘要) ? G.直入摘要 : [];\n    return `<section class=\"jp-sec\" data-part=\"ledger\"><h5 class=\"jp-st\">待入账<em>${list.length} 件待落地${autoList.length ? ` · 本层已直入 ${autoList.length} 件` : ''}</em></h5>\n      ${autoList.length ? `<p class=\"jp-none\" style=\"margin-bottom:8px;color:var(--ok)\">已自动入袋（已在背包/钱包/气运生效，下轮正文顺带概括）：${esc(autoList.slice(-12).join('、'))}${autoList.length > 12 ? ` 等 ${autoList.length} 件` : ''}</p>` : ''}\n      ${list.length ? `<div class=\"jp-lg\">${list.map((r, i) => rewardCard(r, i < freshCount ? 'new' : '')).join('')}</div>` : '<p class=\"jp-none\">没有等着入账的东西。</p>'}\n      ${log.length ? `<ol class=\"jp-log\">${log.slice(0, 8).map((x) => `<li><b>${esc(x.名称)}</b><span>→ ${esc(x.落点)}</span><time>${short(x.日期)}</time></li>`).join('')}</ol>` : ''}\n    </section>`;\n  }\n\n  function swap(root, part, html) {\n    const old = root.querySelector(`[data-part=\"${part}\"]`);\n    const nu = frag(html);\n    if (old && nu) old.replaceWith(nu);\n    return nu;\n  }\n\n  function dockMark(sys, iconPath, inner, k, title, kit, tab) {\n    const el = frag(`<button type=\"button\" class=\"jp-dk\" data-sys=\"${esc(sys)}\" data-k=\"${esc(k || '')}\" title=\"${esc(title || '')}\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"square\" aria-hidden=\"true\">${iconPath}</svg>${inner}</button>`);\n    if (kit && typeof kit.open === 'function' && tab) el.addEventListener('click', () => kit.open(tab));\n    return el;\n  }\n\n  // ── 正文块头解析（契约 §3） ──\n  const BLOCK_META_KEYS = new Set(['类别', '标题', '人物', '出处', '阶段']);\n  function parseBlock(inner) {\n    const lines = String(inner == null ? '' : inner).replace(/^\\n+|\\n+$/gu, '').split('\\n');\n    const meta = {};\n    let i = 0;\n    for (; i < lines.length; i += 1) {\n      const m = /^\\s*([^｜|\\s]{1,6})[｜|](.*)$/u.exec(lines[i]);\n      if (!m || !BLOCK_META_KEYS.has(m[1])) break;\n      meta[m[1]] = m[2].trim();\n    }\n    return { meta, body: lines.slice(i).join('\\n').trim() };\n  }\n\n  // ── 正文 <系统> 块渲染器（六个金手指共用，按 金手指.类型 换皮） ──\n  const systemBlock = {\n    render(seg, kit) {\n      const { meta, body } = parseBlock(seg.inner);\n      const st = kit && kit.env && kit.env.stat;\n      const G = (st && st.金手指) || { 类型: GF, 口吻: { 名字: INFO.默认名 } };\n      const key = (INFO && INFO.key) || SYS_KEY[G.类型] || 'sim';\n      const tone = G.口吻 || {};\n      const cat = meta.类别 || '提示';\n      const t = kit && typeof kit.playAt === 'function' ? kit.playAt() : null;\n      const attrs = {\n        class: 'sx qt-sx' + (t != null ? ' in' : ''),\n        'data-sys': key,\n        'data-cat': cat,\n        style: t != null ? { '--gf-t': `-${t.toFixed(2)}s` } : null,\n      };\n      const lines = body ? body.split('\\n').filter((l) => l.trim()) : [];\n      return kit.h('section', attrs,\n        kit.h('div', { class: 'sx-hd' },\n          kit.h('span', { class: 'sx-ding', text: key === 'chat' ? '群公告' : '叮' }),\n          kit.h('span', { class: 'sx-nm', text: tone.名字 || G.类型 || '系统' }),\n          kit.h('span', { class: 'sx-k', text: cat })),\n        meta.标题 ? kit.h('h5', { class: 'qt-sx-t', text: meta.标题 }) : null,\n        lines.map((l) => kit.h('p', { class: 'sx-line' }, kit.sub ? kit.sub(l) : l)));\n    },\n  };\n\n  // ── 共用样式（自带 @property --qa、品阶色、系统色、关键帧、.jp 外壳与 <系统> 六皮） ──\n  const CSS = `\n@property --qa{syntax:'<angle>';inherits:false;initial-value:0deg}\n@keyframes qyHue{to{--qa:360deg}}\n@keyframes qyShine{0%{background-position:130% 0}55%,100%{background-position:-130% 0}}\n@keyframes sxBlink{50%{opacity:0}}\n@keyframes sxIn{from{opacity:0;transform:translateY(8px)}}\n@keyframes sxScan{to{top:110%}}\n@keyframes sxGlitch{0%{opacity:0;clip-path:inset(40% 0 52% 0);transform:translateX(-6px)}20%{opacity:1;clip-path:inset(10% 0 70% 0);transform:translateX(5px)}40%{clip-path:inset(60% 0 10% 0);transform:translateX(-3px)}60%{clip-path:inset(0 0 30% 0)}80%,100%{clip-path:inset(0);transform:none}}\n@keyframes sxFlowY{to{background-position:0 14px}}\n@keyframes sxRoll{from{transform:translateY(70%);opacity:0}}\n@keyframes sxTurn{to{transform:rotate(405deg)}}\n@keyframes sxStamp{0%{transform:rotate(-10deg) scale(2.4);opacity:0}60%{transform:rotate(-10deg) scale(.92);opacity:1}100%{transform:rotate(-10deg) scale(1)}}\n@keyframes sxSweep{40%,100%{transform:translateX(100%)}}\n@keyframes jpRise{from{opacity:0;transform:translateY(10px)}}\n@keyframes jpPulse{50%{opacity:.2}}\n@keyframes jpDrop{0%{opacity:0;transform:translateY(-16px) scale(1.04);filter:brightness(2.2)}60%{opacity:1}100%{filter:none}}\n@keyframes jpToast{0%{opacity:0;transform:translate(-50%,10px)}12%,82%{opacity:1;transform:translate(-50%,0)}100%{opacity:0;transform:translate(-50%,-6px)}}\n@keyframes jpSpin{to{transform:rotate(360deg)}}\n\n:is(.jp,.jp-dk,.sx)[data-sys=\"sim\"]{--s1:#5FE3F0;--s2:#04141c;--sg:rgba(95,227,240,.45);--s3:#FF4D6A}\n:is(.jp,.jp-dk,.sx)[data-sys=\"pts\"]{--s1:#4C9BFF;--s2:#030b1c;--sg:rgba(76,155,255,.45);--s3:#9FF3FF}\n:is(.jp,.jp-dk,.sx)[data-sys=\"hero\"]{--s1:#B994FF;--s2:#0b0718;--sg:rgba(185,148,255,.45);--s3:#FFD36B}\n:is(.jp,.jp-dk,.sx)[data-sys=\"sign\"]{--s1:#E6B562;--s2:#140c04;--sg:rgba(230,181,98,.45);--s3:#FFF0C2}\n:is(.jp,.jp-dk,.sx)[data-sys=\"gacha\"]{--s1:#FFB341;--s2:#0d0a12;--sg:rgba(255,179,65,.42);--s3:#D96BFF}\n:is(.jp,.jp-dk,.sx)[data-sys=\"chat\"]{--s1:#7CF5C8;--s2:#061412;--sg:rgba(124,245,200,.4);--s3:#D8C39A}\n${INFO && INFO.key && !SYS_KEY[GF] && Array.isArray(INFO.色) ? `:is(.jp,.jp-dk,.sx)[data-sys=\"${String(INFO.key).replace(/[^a-z0-9-]/g, '')}\"]{--s1:${INFO.色[0] || '#5FE3F0'};--s2:${INFO.色[1] || '#04141c'};--sg:color-mix(in srgb,${INFO.色[0] || '#5FE3F0'} 45%,transparent);--s3:${INFO.色[2] || '#FFD36B'}}` : ''}\n\n#dl-root .jp [data-tier=\"白\"]{--c1:#F4F1EA;--c2:#A9A291;--cg:rgba(244,241,234,.28)}\n#dl-root .jp [data-tier=\"黄\"]{--c1:#F2D46B;--c2:#C08A17;--cg:rgba(242,212,107,.36)}\n#dl-root .jp [data-tier=\"紫\"]{--c1:#C3A2F2;--c2:#4E2585;--cg:rgba(176,138,224,.44)}\n#dl-root .jp [data-tier=\"红\"]{--c1:#F0565E;--c2:#7A111B;--cg:rgba(224,71,79,.5)}\n#dl-root .jp [data-tier=\"金\"]{--c1:#F6D877;--c2:#B8891F;--cg:rgba(240,207,106,.55)}\n#dl-root .jp [data-tier=\"彩\"]{--c1:#FFE45C;--c2:#6C7BFF;--cg:rgba(255,228,92,.45)}\n#dl-root .jp [data-tier=\"厄\"]{--c1:#A49FB1;--c2:#0A090D;--cg:rgba(0,0,0,.9)}\n#dl-root .jp [data-tier=\"绝\"]{--c1:#E0263B;--c2:#060509;--cg:rgba(150,10,26,.6)}\n\n#dl-root .jp{--tx:#E8ECF2;--tx2:#A9B0BF;--tx3:#687084;--ln:color-mix(in srgb,var(--s1) 16%,transparent);--ln2:color-mix(in srgb,var(--s1) 32%,transparent);--ok:#7BE0A6;--bad:#FF7A86;--warn:#FFC15A;--serif:\"Noto Serif SC\",\"Source Han Serif SC\",\"Songti SC\",\"STSong\",\"SimSun\",serif;--sans:\"Noto Sans SC\",system-ui,-apple-system,\"PingFang SC\",\"Microsoft YaHei\",sans-serif;--mono:\"JetBrains Mono\",\"Cascadia Mono\",Consolas,ui-monospace,monospace;--ease:cubic-bezier(.2,.7,.2,1);--snap:cubic-bezier(.7,0,.2,1);container:jp/inline-size;position:relative;isolation:isolate;min-height:100%;color:var(--tx);background:var(--s2);font:13.5px/1.65 var(--sans);overflow-x:clip;border:1px solid var(--ln)}\n#dl-root .jp *,#dl-root .jp *::before,#dl-root .jp *::after{box-sizing:border-box}\n#dl-root .jp button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}\n#dl-root .jp :focus-visible{outline:1px solid var(--s1);outline-offset:2px}\n#dl-root .jp p{margin:0}#dl-root .jp h4,#dl-root .jp h5{margin:0}\n#dl-root .jp-in>*{animation:jpRise .55s var(--ease) both;animation-delay:calc(var(--i,0) * 60ms)}\n\n#dl-root .jp-lock{padding:8px 16px;font:600 12px/1.5 var(--sans);color:var(--warn);background:rgba(255,193,90,.09);border-bottom:1px solid rgba(255,193,90,.28)}\n#dl-root .jp-caveat{padding:10px 20px 14px;font:11.5px/1.55 var(--sans);color:var(--tx3);border-top:1px solid var(--ln)}\n\n#dl-root .jp-hd{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 16px;align-items:center;padding:18px 20px 16px;border-bottom:1px solid var(--ln);overflow:hidden}\n#dl-root .jp-hd::before{content:\"\";position:absolute;inset:0;z-index:-1;background:radial-gradient(80% 140% at 0% 0%,color-mix(in srgb,var(--s1) 18%,transparent),transparent 60%)}\n#dl-root .jp-mark{grid-row:span 2;width:54px;height:54px;color:var(--s1);filter:drop-shadow(0 0 10px var(--sg))}\n#dl-root .jp-mark svg{width:100%;height:100%;overflow:visible}\n#dl-root .jp-nm{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0}\n#dl-root .jp-nm b{font:900 22px/1.1 var(--serif);letter-spacing:.16em;color:#fff;text-shadow:0 0 18px var(--sg)}\n#dl-root .jp-nm span{font:600 10.5px/1 var(--mono);letter-spacing:.2em;color:color-mix(in srgb,var(--s1) 75%,#fff)}\n#dl-root .jp .jp-tone-btn{padding:2px 8px;font:600 11px/1.5 var(--sans);color:var(--s1);border:1px solid var(--ln2);background:color-mix(in srgb,var(--s1) 8%,transparent)}\n#dl-root .jp .jp-tone-btn:hover:not([disabled]){border-color:var(--s1)}\n#dl-root .jp .jp-tone-btn[disabled]{opacity:.38;cursor:not-allowed}\n#dl-root .jp-say{grid-column:2/4;min-height:1.65em;color:var(--tx2);font-size:13px}\n#dl-root .jp-say q{quotes:\"「\" \"」\";color:var(--tx)}\n#dl-root .jp-say .cur{display:inline-block;width:.45em;height:1em;margin-left:2px;vertical-align:-.12em;background:var(--s1);animation:sxBlink 1s steps(1) infinite}\n#dl-root .jp-hs{grid-row:1;grid-column:3;display:flex;gap:18px}\n#dl-root .jp-hs div{text-align:right}\n#dl-root .jp-hs b{display:block;font:700 22px/1 var(--mono);color:var(--s1);text-shadow:0 0 12px var(--sg);font-variant-numeric:tabular-nums}\n#dl-root .jp-hs b small{font-size:12px;color:var(--tx3);margin-left:2px}\n#dl-root .jp-hs span{font:600 10px/1.9 var(--mono);letter-spacing:.2em;color:var(--tx3)}\n\n#dl-root .jp-tone{padding:12px 20px 14px;background:rgba(0,0,0,.32);border-bottom:1px solid var(--ln)}\n#dl-root .jp-tone-in{display:flex;flex-direction:column;gap:10px}\n#dl-root .jp-tone-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}\n#dl-root .jp-tone label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--tx2)}\n#dl-root .jp-tone input,#dl-root .jp-tone textarea{width:100%;padding:7px 10px;font:13px/1.5 var(--sans);color:var(--tx);background:#05060a;border:1px solid var(--ln2);outline:none;border-radius:0}\n#dl-root .jp-tone input:focus,#dl-root .jp-tone textarea:focus{border-color:var(--s1)}\n#dl-root .jp-tone-pre{display:flex;flex-wrap:wrap;gap:6px}\n#dl-root .jp .jp-tone-pre button{padding:4px 10px;font:600 12px/1.4 var(--serif);color:var(--tx2);border:1px solid var(--ln2);background:rgba(255,255,255,.02)}\n#dl-root .jp .jp-tone-pre button[aria-pressed=\"true\"]{color:var(--s2);background:var(--s1);border-color:var(--s1)}\n#dl-root .jp-tone-acts{display:flex;justify-content:flex-end;gap:8px}\n#dl-root .jp .jp-tone-acts .jp-btn{min-height:34px;padding:0 14px;font-size:12px}\n\n#dl-root .jp-sec{position:relative;padding:16px 20px}\n#dl-root .jp-sec+.jp-sec{border-top:1px solid var(--ln)}\n#dl-root .jp-st{display:flex;align-items:center;gap:10px;margin:0 0 12px;font:700 11px/1 var(--mono);letter-spacing:.3em;color:color-mix(in srgb,var(--s1) 80%,#fff)}\n#dl-root .jp-st::before{content:\"\";width:14px;height:2px;background:var(--s1);box-shadow:0 0 6px var(--s1)}\n#dl-root .jp-st::after{content:\"\";flex:1;height:1px;background:linear-gradient(90deg,var(--ln2),transparent)}\n#dl-root .jp-st em{order:2;font-style:normal;font-weight:500;letter-spacing:.12em;color:var(--tx3)}\n#dl-root .jp-none{color:var(--tx3);font-size:12.5px}\n\n#dl-root .jp .jp-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 18px;font:700 13px/1 var(--serif);letter-spacing:.2em;color:var(--s1);border:1px solid var(--ln2);background:color-mix(in srgb,var(--s1) 6%,transparent);clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px);transition:background .25s,border-color .25s,color .25s,transform .15s}\n#dl-root .jp .jp-btn:hover:not([disabled]){border-color:var(--s1);background:color-mix(in srgb,var(--s1) 14%,transparent)}\n#dl-root .jp .jp-btn:active:not([disabled]){transform:translateY(1px)}\n#dl-root .jp .jp-btn.pri{color:var(--s2);background:linear-gradient(100deg,color-mix(in srgb,var(--s1) 80%,#fff),var(--s1));border-color:transparent;box-shadow:0 0 18px var(--sg)}\n#dl-root .jp .jp-btn[disabled]{opacity:.38;cursor:not-allowed;filter:saturate(.3)}\n#dl-root .jp .jp-btn svg{width:15px;height:15px}\n#dl-root .jp .jp-seg{display:inline-flex;border:1px solid var(--ln2)}\n#dl-root .jp .jp-seg button{padding:7px 14px;font:600 12px/1 var(--serif);letter-spacing:.16em;color:var(--tx2);transition:background .25s,color .25s}\n#dl-root .jp .jp-seg button[aria-pressed=\"true\"]{color:var(--s2);background:var(--s1)}\n#dl-root .jp-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 7px;font:600 11px/1.5 var(--mono);letter-spacing:.06em;color:var(--tx2);border:1px solid var(--ln2)}\n#dl-root .jp-chip[data-tier]{color:var(--c1);border-color:color-mix(in srgb,var(--c1) 45%,transparent);background:color-mix(in srgb,var(--c1) 8%,transparent)}\n\n#dl-root .jp-tks{display:grid;gap:8px}\n#dl-root .jp-tk{--kc:var(--tx3);position:relative;display:grid;grid-template-columns:26px minmax(0,1fr);background:rgba(255,255,255,.025);border:1px solid var(--ln);overflow:hidden;transition:border-color .3s,background .3s}\n#dl-root .jp-tk[data-c=\"主线\"]{--kc:var(--s1)}\n#dl-root .jp-tk[data-c=\"突发\"]{--kc:#FF9A3D}\n#dl-root .jp-tk:hover{border-color:var(--ln2);background:rgba(255,255,255,.04)}\n#dl-root .jp-tk-k{display:grid;place-items:center;writing-mode:vertical-rl;font:800 11px/1 var(--serif);letter-spacing:.4em;color:var(--s2);background:var(--kc)}\n#dl-root .jp-tk[data-c=\"日常\"] .jp-tk-k{color:var(--tx2);background:rgba(255,255,255,.06)}\n#dl-root .jp-tk[data-c=\"突发\"] .jp-tk-k{background:repeating-linear-gradient(-45deg,#FF9A3D 0 6px,#E07A1C 6px 12px)}\n#dl-root .jp-tk-b{padding:9px 12px 10px;min-width:0}\n#dl-root .jp-tk-t{display:flex;align-items:baseline;gap:10px}\n#dl-root .jp-tk-t b{font:700 14px/1.4 var(--serif);letter-spacing:.06em}\n#dl-root .jp-tk-t time{margin-left:auto;flex:none;font:600 11px/1 var(--mono);color:var(--tx3)}\n#dl-root .jp-tk-t time[data-k=\"soon\"]{color:var(--warn)}\n#dl-root .jp-tk-c{margin-top:3px;color:var(--tx2);font-size:12.5px}\n#dl-root .jp-tk-f{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:7px;font-size:11.5px;color:var(--tx3)}\n#dl-root .jp-tk-f .g{color:var(--tx)}#dl-root .jp-tk-f .g::before{content:\"奖 \";color:var(--kc);font-family:var(--mono)}\n#dl-root .jp-tk-f .l::before{content:\"罚 \";color:var(--bad);font-family:var(--mono)}\n#dl-root .jp-tk[data-s=\"已完成\"],#dl-root .jp-tk[data-s=\"已失败\"]{opacity:.55}\n#dl-root .jp-tk[data-s=\"已完成\"] .jp-tk-t b{text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--ok) 70%,transparent)}\n#dl-root .jp-tk[data-s=\"已失败\"] .jp-tk-t b{text-decoration:line-through;text-decoration-color:var(--bad)}\n#dl-root .jp-tk-stamp{position:absolute;right:12px;bottom:6px;padding:1px 6px;font:900 13px/1.3 var(--serif);letter-spacing:.3em;border:2px solid;transform:rotate(-8deg);opacity:.9}\n#dl-root .jp-tk[data-s=\"已完成\"] .jp-tk-stamp{color:var(--ok)}#dl-root .jp-tk[data-s=\"已失败\"] .jp-tk-stamp{color:var(--bad)}\n\n#dl-root .jp-lg{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}\n#dl-root .jp-rw{position:relative;padding:10px 12px 10px 15px;border:1px solid color-mix(in srgb,var(--c1,#888) 30%,transparent);background:linear-gradient(100deg,color-mix(in srgb,var(--c1,#888) 13%,transparent),transparent 70%),rgba(0,0,0,.25);overflow:hidden}\n#dl-root .jp-rw::before{content:\"\";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--c1,#888);box-shadow:0 0 10px var(--c1,#888)}\n#dl-root .jp-rw[data-tier=\"彩\"]::before{background:linear-gradient(180deg,#FF5A5F,#FFE45C,#5FD88A,#3FC1F0,#D96BFF)}\n#dl-root .jp-rw[data-tier=\"金\"]::after,#dl-root .jp-rw[data-tier=\"彩\"]::after{content:\"\";position:absolute;inset:0;background:linear-gradient(110deg,transparent 40%,rgba(255,240,190,.16) 50%,transparent 60%);background-size:250% 100%;animation:qyShine 4.4s var(--ease) infinite;pointer-events:none}\n#dl-root .jp-rw-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}\n#dl-root .jp-rw-h b{font:700 14.5px/1.35 var(--serif);color:#fff}\n#dl-root .jp-rw-t{flex:none;padding:1px 5px;font:800 10.5px/1.4 var(--mono);color:#0b0c10;background:var(--c1,#888)}\n#dl-root .jp-rw[data-tier=\"彩\"] .jp-rw-t{background:linear-gradient(90deg,#FF5A5F,#FFE45C,#3FC1F0,#D96BFF)}\n#dl-root .jp-rw-x{margin-left:auto;flex:none;padding:1px 6px;font:700 10.5px/1.4 var(--mono);letter-spacing:.08em;color:var(--s3);border:1px solid color-mix(in srgb,var(--s3) 55%,transparent);text-shadow:0 0 6px var(--s3)}\n#dl-root .jp-rw p{margin-top:4px;color:var(--tx2);font-size:12px}\n#dl-root .jp-rw-f{display:flex;align-items:center;gap:10px;margin-top:7px;font:600 10.5px/1 var(--mono);color:var(--tx3);letter-spacing:.06em;flex-wrap:wrap}\n#dl-root .jp-rw-f .to{color:var(--tx)}#dl-root .jp-rw-f .to::before{content:\"→ \";color:var(--c1,#888)}\n#dl-root .jp-rw-f .wait{margin-left:auto;display:inline-flex;align-items:center;gap:5px;color:var(--warn)}\n#dl-root .jp-rw-f .wait::before{content:\"\";width:5px;height:5px;background:var(--warn);animation:jpPulse 1.4s ease-in-out infinite}\n#dl-root .jp-rw.new{animation:jpDrop .7s var(--snap) both}\n#dl-root .jp-log{display:grid;gap:2px;margin-top:10px;padding:0;margin-bottom:0;font-size:12px;color:var(--tx3)}\n#dl-root .jp-log li{display:flex;gap:10px;list-style:none}\n#dl-root .jp-log b{font-weight:500;color:var(--tx2)}#dl-root .jp-log time{margin-left:auto;font-family:var(--mono)}\n\n#dl-root .jp-toast{position:absolute;left:50%;bottom:14px;z-index:30;max-width:calc(100% - 32px);padding:9px 16px;font:600 13px/1.4 var(--serif);letter-spacing:.06em;color:var(--s2);background:var(--s1);box-shadow:0 0 24px var(--sg);transform:translateX(-50%);animation:jpToast 2.6s var(--ease) both;pointer-events:none}\n#dl-root .jp-spark{position:absolute;z-index:25;width:4px;height:4px;background:var(--c,#fff);box-shadow:0 0 6px var(--c,#fff);pointer-events:none}\n\n#dl-root .jp-dk{display:inline-flex;align-items:center;gap:5px;padding:2px 6px;font:700 12px/1 ui-monospace,Consolas,monospace;color:var(--s1);font-variant-numeric:tabular-nums;background:transparent;border:0;cursor:pointer;white-space:nowrap}\n#dl-root .jp-dk svg{width:15px;height:15px;flex:none;filter:drop-shadow(0 0 4px var(--sg))}\n#dl-root .jp-dk small{font-weight:500;color:var(--dl-ink3,#7a8090)}\n#dl-root .jp-dk[data-k=\"dim\"]{color:var(--dl-ink3,#7a8090)}\n#dl-root .jp-dk[data-k=\"hot\"] svg{animation:jpPulse 1.6s ease-in-out infinite}\n#dl-root .jp-dk .dot{width:6px;height:6px;background:var(--s3);box-shadow:0 0 6px var(--s3)}\n\n/* ── 正文 <系统> 标签六套皮肤 ── */\n[data-dlp-theme] .sx{position:relative;max-width:560px;margin:16px auto;padding:14px 18px 16px;font:14.5px/1.75 var(--dlp-sans,system-ui,sans-serif);color:#E8ECF2;background:var(--s2);border:1px solid color-mix(in srgb,var(--s1) 45%,transparent);isolation:isolate;overflow:hidden;--dlp-on:#E8ECF2;--dlp-on2:#A9B0BF}\n[data-dlp-theme] .sx-hd{display:flex;align-items:center;gap:10px;margin-bottom:8px}\n[data-dlp-theme] .sx-ding{font:900 15px/1 var(--dlp-serif,serif);letter-spacing:.3em;color:var(--s1)}\n[data-dlp-theme] .sx-nm{font:700 13px/1 var(--dlp-serif,serif);letter-spacing:.2em;color:#fff}\n[data-dlp-theme] .sx-k{margin-left:auto;padding:4px 8px;font:600 11px/1 ui-monospace,Consolas,monospace;letter-spacing:.2em;color:var(--s2);background:var(--s1)}\n[data-dlp-theme] .qt-sx-t{margin:0 0 4px;font:800 15px/1.4 var(--dlp-serif,serif);letter-spacing:.1em;color:#fff}\n[data-dlp-theme] .qt-sx[data-cat=\"警告\"] .sx-k{background:#FF7A86!important;color:#1a0508!important}\n[data-dlp-theme] .qt-sx[data-cat=\"任务失败\"] .sx-k{background:#6f7689!important;color:#fff!important}\n[data-dlp-theme] .sx-line{margin:4px 0 0;min-height:1.5em}\n[data-dlp-theme] .sx.in{animation:sxIn .7s var(--gf-t,0s) cubic-bezier(.7,0,.2,1) both}\n[data-dlp-theme] .sx[data-sys=\"sim\"]{background:linear-gradient(180deg,rgba(8,40,52,.9),rgba(3,16,22,.94)),var(--s2);border-color:rgba(95,227,240,.55);box-shadow:0 0 24px rgba(95,227,240,.16),inset 0 0 30px rgba(95,227,240,.08)}\n[data-dlp-theme] .sx[data-sys=\"sim\"]::before{content:\"\";position:absolute;inset:0;z-index:-1;background:repeating-linear-gradient(0deg,rgba(95,227,240,.06) 0 1px,transparent 1px 3px)}\n[data-dlp-theme] .sx[data-sys=\"sim\"]::after{content:\"\";position:absolute;left:0;right:0;top:-30%;height:30%;background:linear-gradient(180deg,transparent,rgba(95,227,240,.14),transparent);animation:sxScan 3.2s linear infinite;pointer-events:none}\n[data-dlp-theme] .sx[data-sys=\"sim\"] .sx-nm::before{content:\"◇ \";color:var(--s1)}\n[data-dlp-theme] .sx[data-sys=\"sim\"].in{animation:sxGlitch .6s var(--gf-t,0s) steps(6) both}\n[data-dlp-theme] .sx[data-sys=\"pts\"]{padding-left:26px;background:linear-gradient(100deg,rgba(10,36,84,.95),rgba(3,11,28,.96));border-color:rgba(76,155,255,.5);font-family:ui-monospace,Consolas,monospace;font-size:13.5px}\n[data-dlp-theme] .sx[data-sys=\"pts\"]::before{content:\"\";position:absolute;left:9px;top:12px;bottom:12px;width:4px;background:repeating-linear-gradient(180deg,var(--s1) 0 3px,transparent 3px 7px);opacity:.7;animation:sxFlowY 1.2s linear infinite}\n[data-dlp-theme] .sx[data-sys=\"pts\"] .sx-ding{font-family:ui-monospace,Consolas,monospace;letter-spacing:.1em}\n[data-dlp-theme] .sx[data-sys=\"hero\"]{background:radial-gradient(60% 90% at 85% 0%,rgba(185,148,255,.28),transparent 70%),radial-gradient(1px 1px at 20% 30%,#fff8,transparent),radial-gradient(1px 1px at 70% 60%,#fff6,transparent),radial-gradient(1px 1px at 40% 80%,#fff7,transparent),linear-gradient(180deg,#120b26,#07040f);border:1px solid rgba(255,211,107,.45);border-top:2px solid var(--s3)}\n[data-dlp-theme] .sx[data-sys=\"hero\"] .sx-ding{color:var(--s3)}\n[data-dlp-theme] .sx[data-sys=\"hero\"] .sx-k{background:linear-gradient(90deg,var(--s3),var(--s1))}\n[data-dlp-theme] .sx[data-sys=\"hero\"]::after{content:\"\";position:absolute;right:-40px;top:-40px;width:120px;height:120px;border:1px solid rgba(255,211,107,.25);transform:rotate(45deg);box-shadow:0 0 0 10px rgba(185,148,255,.06),0 0 0 22px rgba(185,148,255,.04);animation:sxTurn 18s linear infinite;z-index:-1}\n[data-dlp-theme] .sx[data-sys=\"sign\"]{background:linear-gradient(135deg,rgba(230,181,98,.10),transparent 40%),linear-gradient(180deg,#24160a,#130b04);border:1px solid #8a6328;box-shadow:inset 0 0 0 3px #130b04,inset 0 0 0 4px rgba(230,181,98,.5)}\n[data-dlp-theme] .sx[data-sys=\"sign\"] .sx-ding,[data-dlp-theme] .sx[data-sys=\"sign\"] .sx-nm{color:var(--s3)}\n[data-dlp-theme] .sx[data-sys=\"sign\"] .sx-k{color:#2a1808;background:linear-gradient(180deg,#F4D28E,#B9852F)}\n[data-dlp-theme] .sx[data-sys=\"sign\"]::after{content:\"签\";position:absolute;right:14px;bottom:10px;z-index:-1;display:grid;place-items:center;width:46px;height:46px;font:900 26px/1 var(--dlp-serif,serif);color:rgba(230,181,98,.22);border:2px solid rgba(230,181,98,.22);transform:rotate(-10deg)}\n[data-dlp-theme] .sx[data-sys=\"sign\"].in::after{animation:sxStamp .7s .25s cubic-bezier(.7,0,.2,1) both}\n[data-dlp-theme] .sx[data-sys=\"gacha\"]{padding-top:18px;background:linear-gradient(180deg,#1a1222,#0b0810);border-color:rgba(255,179,65,.4)}\n[data-dlp-theme] .sx[data-sys=\"gacha\"]::before{content:\"\";position:absolute;left:0;right:0;top:0;height:4px;background:linear-gradient(90deg,#F4F1EA 0 16.6%,#F2D46B 0 33.3%,#C3A2F2 0 50%,#F0565E 0 66.6%,#F6D877 0 83.3%,transparent 0),conic-gradient(from var(--qa,0deg),#FF5A5F,#FFE45C,#3FC1F0,#D96BFF,#FF5A5F);animation:qyHue 4s linear infinite}\n[data-dlp-theme] .sx[data-sys=\"gacha\"]::after{content:\"\";position:absolute;inset:0;z-index:-1;background:linear-gradient(100deg,transparent 35%,rgba(255,236,190,.12),transparent 65%);transform:translateX(-100%);animation:sxSweep 3.4s cubic-bezier(.2,.7,.2,1) infinite}\n[data-dlp-theme] .sx[data-sys=\"chat\"]{background:linear-gradient(180deg,#0c201d,#061210);border-color:rgba(124,245,200,.4);border-left:3px solid var(--s1)}\n[data-dlp-theme] .sx[data-sys=\"chat\"] .sx-ding{font-size:13px;letter-spacing:.1em}\n\n@container jp (max-width:560px){\n  #dl-root .jp-hd{grid-template-columns:auto minmax(0,1fr);padding:14px 16px 12px}\n  #dl-root .jp-hs{grid-column:1/-1;grid-row:auto;justify-content:flex-start;gap:22px;padding-top:6px}\n  #dl-root .jp-hs div{text-align:left}\n  #dl-root .jp-say{grid-column:1/-1}\n  #dl-root .jp-mark{width:44px;height:44px;grid-row:span 1}\n  #dl-root .jp-nm b{font-size:19px}\n  #dl-root .jp-sec{padding:14px 16px}\n  #dl-root .jp-lg{grid-template-columns:1fr}\n  #dl-root .jp-st{flex-wrap:wrap;row-gap:5px;white-space:nowrap}\n  #dl-root .jp-st em{order:3;flex:1 0 100%;padding-left:24px;font-size:10px;letter-spacing:.06em;white-space:normal}\n  #dl-root .jp-tone-row{grid-template-columns:1fr}\n}\n#dl-root[data-motion=\"off\"] .jp *,#dl-root[data-motion=\"off\"] .jp *::before,#dl-root[data-motion=\"off\"] .jp *::after,#dl-root[data-motion=\"off\"] .jp-dk svg,[data-dlp-motion=\"off\"] .sx,[data-dlp-motion=\"off\"] .sx *,[data-dlp-motion=\"off\"] .sx::before,[data-dlp-motion=\"off\"] .sx::after{animation:none!important;transition:none!important}\n#dl-root[data-motion=\"reduced\"] .jp-rw::after,#dl-root[data-motion=\"reduced\"] .jp-say .cur,#dl-root[data-motion=\"reduced\"] .jp-dk[data-k=\"hot\"] svg,[data-dlp-motion=\"reduced\"] .sx::before,[data-dlp-motion=\"reduced\"] .sx::after{animation:none!important}\n@media (prefers-reduced-motion:reduce){#dl-root .jp *,#dl-root .jp *::before,#dl-root .jp *::after,#dl-root .jp-dk svg,[data-dlp-theme] .sx,[data-dlp-theme] .sx *,[data-dlp-theme] .sx::before,[data-dlp-theme] .sx::after{animation:none!important;transition:none!important}}\n`;\n\n  return {\n    GF, INFO, BRIDGE, CSS, TIER, esc, gfOf, mine, dayNo, daysTo, short, year, tierIn,\n    motionOf, still, frag, typeIn, roll, burst, toast, disabled, act, syncBar,\n    lockBanner, caveat, head, bindToneEditor, tasks, rewardCard, ledger, swap, dockMark,\n    parseBlock, systemBlock,\n  };\n}\n\n/* 系统页 · 诸天代打（金手指.代打）\n * 星门 + 27 位诸天主角卡墙 + 自填角色：召唤时星门开、光柱冲天；冷却时整面卡墙结霜；一局一次底牌。\n * 同时向正文登记 <系统> 与 <代打> 两个块标签。\n */\nfunction DLGF_PAGE_诸天代打(GF, INFO, BRIDGE, U) {\n  const iconPath = '<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17M3.5 12h17\" opacity=\".4\"/><path d=\"M12 7.5 16.5 12 12 16.5 7.5 12z\"/>';\n  const mark = `<svg viewBox=\"-30 -30 60 60\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.2\">\n    <g class=\"hero-mk1\"><circle r=\"26\" stroke-dasharray=\"1 4\"/><path d=\"M0-26v5M0 21v5M-26 0h5M21 0h5\"/></g>\n    <g class=\"hero-mk2\"><rect x=\"-13\" y=\"-13\" width=\"26\" height=\"26\" transform=\"rotate(45)\"/></g>\n    <circle r=\"6\" fill=\"currentColor\" stroke=\"none\" opacity=\".8\"/>\n  </svg>`;\n  const TIERS = ['白', '黄', '紫', '红', '金', '彩'];\n  const CD_TIER = (BRIDGE.data && BRIDGE.data.cdByTier) || { 白: 3, 黄: 5, 紫: 7, 红: 10, 金: 14, 彩: 20 };\n  const heroesAll = () => (BRIDGE.data && Array.isArray(BRIDGE.data.heroes) ? BRIDGE.data.heroes : []);\n  const findHero = (name) => heroesAll().find((h) => h.姓名 === name) || null;\n  const lastChar = (s) => Array.from(String(s || '?')).pop();\n\n  function stateOf(D, S) {\n    if (D.上身中) return 'on';\n    if (D.请求) return 'req';\n    const d = D.冷却至 ? U.daysTo(S && S.时空 && S.时空.外界日期, D.冷却至) : null;\n    if (d != null && d > 0) return 'cd';\n    return 'idle';\n  }\n\n  function fmtCap(n) {\n    const v = Math.round(Number(n) || 0);\n    if (v <= 0) return '0';\n    if (v < 10000) return v.toLocaleString('en-US');\n    if (v < 100000000) {\n      const w = v / 10000;\n      return (w >= 100 ? Math.round(w).toLocaleString('en-US') : w >= 10 ? w.toFixed(1).replace(/\\.0$/, '') : w.toFixed(2).replace(/\\.?0+$/, '')) + '万';\n    }\n    const y = v / 100000000;\n    return (y >= 100 ? Math.round(y).toLocaleString('en-US') : y >= 10 ? y.toFixed(1).replace(/\\.0$/, '') : y.toFixed(2).replace(/0$/, '').replace(/\\.$/, '')) + '亿';\n  }\n  function gate(D, S) {\n    const st = stateOf(D, S);\n    const who = D.上身中 || D.请求;\n    const h = who && findHero(who.人物);\n    const hc = (h && h.主题色) || '#B994FF';\n    const cd = st === 'cd' ? U.daysTo(S && S.时空 && S.时空.外界日期, D.冷却至) : 0;\n    const maxR = 3 + ((D.加成 && D.加成.多上身) || 0);\n    const runes = '乾坤震巽坎离艮兑'.split('');\n    return `<section class=\"jp-sec hero-gt\" data-part=\"gate\" data-st=\"${st}\" style=\"--hc:${U.esc(hc)}\">\n      <div class=\"hero-door\">\n        <svg viewBox=\"-110 -110 220 220\" aria-hidden=\"true\">\n          <defs><radialGradient id=\"dl-hero-vx\"><stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\".95\"/><stop offset=\".25\" style=\"stop-color:var(--hc)\" stop-opacity=\".9\"/><stop offset=\".7\" stop-color=\"#2a1458\" stop-opacity=\".6\"/><stop offset=\"1\" stop-color=\"#000\" stop-opacity=\"0\"/></radialGradient></defs>\n          <g class=\"g1\"><circle r=\"100\" class=\"gold\"/>${Array.from({ length: 36 }, (_, i) => `<path class=\"gold\" d=\"M0-100v${i % 3 ? 4 : 9}\" transform=\"rotate(${i * 10})\"/>`).join('')}</g>\n          <g class=\"g2\">${runes.map((r, i) => `<text transform=\"rotate(${i * 45}) translate(0 -80)\">${r}</text>`).join('')}<circle r=\"70\" class=\"vi\"/></g>\n          <g class=\"g3\"><circle r=\"58\" class=\"vi\" stroke-dasharray=\"30 10 4 10\"/></g>\n          <g class=\"vx\"><circle r=\"54\" fill=\"url(#dl-hero-vx)\"/>${Array.from({ length: 6 }, (_, i) => `<path class=\"arm\" d=\"M0 0 C 18 -10 30 -30 20 -52\" transform=\"rotate(${i * 60})\"/>`).join('')}</g>\n          ${st === 'on' || st === 'req' ? `<text class=\"who\" y=\"10\">${U.esc(lastChar(who.人物))}</text>` : ''}\n        </svg>\n        <i class=\"hero-beam\" aria-hidden=\"true\"></i>\n        <i class=\"hero-frost\" aria-hidden=\"true\"></i>\n      </div>\n      <div class=\"hero-info\">\n        <h5 class=\"hero-st\">${st === 'on' ? '上身中' : st === 'req' ? '已叩门' : st === 'cd' ? '星门冷却' : '星门静候'}</h5>\n        ${st === 'on' ? `<p class=\"hero-who\"><b>${U.esc(who.人物)}</b><span>${U.esc(who.出处)} · ${U.esc(who.阶段)}${who.底牌 ? ' · 底牌降临' : ''}</span></p>\n          <p class=\"hero-rd\">${Array.from({ length: maxR }, (_, i) => `<i class=\"${i + 1 <= (who.已过轮 || 0) ? 'on' : ''}\"></i>`).join('')}<span>第 ${who.已过轮 || 0} / ${maxR} 轮 · 到点必须退场</span></p>\n          <p class=\"hero-q\">委托：${U.esc(who.委托)}</p>`\n        : st === 'req' ? `<p class=\"hero-who\"><b>${U.esc(who.人物)}</b><span>${U.esc(who.出处)} · ${U.esc(who.阶段)}${who.底牌 ? ' · 底牌召唤' : ''}</span></p><p class=\"hero-q\">委托：${U.esc(who.委托)}</p><p class=\"hero-n\">下一轮正文里，TA 会接管你的身体。</p>`\n        : st === 'cd' ? `<p class=\"hero-cd\"><b>${cd}</b><span>天后星门重开（${U.short(D.冷却至)}）</span></p><p class=\"hero-n\">${D.底牌 === '已用' ? '退场反噬未尽且底牌已用，须待冷却结束。' : '冷却中常规星门封霜；绝境下可动用一局一次的底牌召唤。'}</p>`\n        : `<p class=\"hero-n\">从下方挑选诸天主角或自填角色，写一句委托开门。单次最多上身 ${maxR} 轮，常规战力不超过承载上限。</p>`}\n        <dl class=\"hero-kv\">\n          <div><dt>承载上限</dt><dd>${fmtCap(D.承载上限)}<small> 战力</small></dd></div>\n          <div><dt>底牌</dt><dd class=\"${D.底牌 === '已用' ? 'used' : 'gold'}\">${U.esc(D.底牌)}</dd></div>\n          <div><dt>冷却缩短</dt><dd>${(D.加成 && D.加成.冷却缩短) || 0}<small> 天</small></dd></div>\n          <div><dt>多上身</dt><dd>${(D.加成 && D.加成.多上身) || 0}<small> 轮</small></dd></div>\n        </dl>\n      </div>\n    </section>`;\n  }\n\n  function wall(D, S, filterTier, pageLock) {\n    const st = stateOf(D, S);\n    const frost = st !== 'idle';\n    const cut = (D.加成 && D.加成.冷却缩短) || 0;\n    const list = heroesAll().filter((h) => !filterTier || filterTier === '全部' || h.品阶 === filterTier);\n    const cantSummon = !!pageLock || st === 'on' || st === 'req' || (st === 'cd' && D.底牌 === '已用');\n    return `<section class=\"jp-sec hero-wl\" data-part=\"wall\"${frost ? ' data-frost=\"1\"' : ''}>\n      <div class=\"hero-wl-hd\">\n        <h5 class=\"jp-st\">诸天名单<em>${heroesAll().length} 位预设 · 支持自填任意网文主角</em></h5>\n        <button type=\"button\" class=\"jp-btn hero-cus-btn\" data-custom-open ${cantSummon ? 'disabled' : ''}>+ 自填角色</button>\n      </div>\n      <div class=\"hero-filt\" role=\"group\" aria-label=\"按品阶筛选\">\n        ${['全部'].concat(TIERS).map((t) => `<button type=\"button\" data-ft=\"${t}\" aria-pressed=\"${String((filterTier || '全部') === t)}\">${t}</button>`).join('')}\n      </div>\n      <div class=\"hero-cus\" hidden>\n        <p class=\"hero-sum-h\">自填诸天角色<span>不在预设名单里的网文主角也能召</span></p>\n        <div class=\"hero-cus-grid\">\n          <label><span>人物名</span><input class=\"jp-in\" data-cf=\"人物\" maxlength=\"16\" placeholder=\"如：韩跑跑 / 孙悟空\"></label>\n          <label><span>出处作品</span><input class=\"jp-in\" data-cf=\"出处\" maxlength=\"16\" placeholder=\"作品名\"></label>\n          <label><span>所选阶段</span><input class=\"jp-in\" data-cf=\"阶段\" maxlength=\"18\" placeholder=\"如：元婴期 / 大圣期\"></label>\n          <label><span>品阶（定冷却）</span><select class=\"jp-in\" data-cf=\"品阶\">${TIERS.map((t) => `<option value=\"${t}\"${t === '金' ? ' selected' : ''}>${t}阶 · 冷却 ${Math.max(1, CD_TIER[t] - cut)} 天</option>`).join('')}</select></label>\n        </div>\n        <label class=\"hero-cus-row\"><span>性格与打法说明</span><input class=\"jp-in\" data-cf=\"说明\" maxlength=\"60\" placeholder=\"简述实力、打法或口头禅（≤60 字）\"></label>\n        <label class=\"hero-cus-row\"><span>委托</span><input class=\"jp-in\" data-cf=\"委托\" maxlength=\"40\" placeholder=\"一句话：要 TA 替你做什么\"></label>\n        <div class=\"hero-cus-act\">\n          <label class=\"hero-sum-dp\"><input type=\"checkbox\" data-cf=\"底牌\" ${D.底牌 === '已用' ? 'disabled' : ''}${st === 'cd' && D.底牌 !== '已用' ? ' checked' : ''}><span>底牌召唤：越界一招 / 冷却中也能召（一局一次${D.底牌 === '已用' ? '，已用过' : ''}）</span></label>\n          <button type=\"button\" class=\"jp-btn\" data-custom-cancel>取消</button>\n          <button type=\"button\" class=\"jp-btn pri\" data-custom-go ${cantSummon ? 'disabled' : ''}>开门召唤</button>\n        </div>\n      </div>\n      <div class=\"hero-cards\">${list.map((h) => {\n        const cd = Math.max(1, (h.冷却天数 || 14) - cut);\n        const stgs = Array.isArray(h.阶段) ? h.阶段 : [];\n        return `<button type=\"button\" class=\"hero-c\" data-n=\"${U.esc(h.姓名)}\" data-tier=\"${U.esc(h.品阶)}\" style=\"--hc:${U.esc(h.主题色 || '#B994FF')}\" aria-pressed=\"false\">\n          <i class=\"hero-c-g\" aria-hidden=\"true\">${U.esc(lastChar(h.姓名))}</i>\n          <span class=\"hero-c-t\">${U.esc(h.品阶)}</span>\n          <b>${U.esc(h.姓名)}</b>\n          <span class=\"hero-c-s\">${U.esc(h.出处)}</span>\n          <span class=\"hero-c-l\">${stgs.length} 阶段 · 冷却 ${cd} 天</span>\n          <span class=\"hero-c-p\">${U.esc(h.打法 || '')}</span>\n        </button>`;\n      }).join('')}</div>\n      <div class=\"hero-sum\" hidden>\n        <p class=\"hero-sum-h\">召唤 <b></b><span class=\"hero-sum-meta\"></span></p>\n        <label class=\"hero-sum-stg\"><span>阶段</span><select class=\"jp-in\" data-stage></select></label>\n        <label class=\"hero-sum-in\"><span>委托</span><input maxlength=\"40\" placeholder=\"一句话：要 TA 替你做什么\"></label>\n        <label class=\"hero-sum-dp\"><input type=\"checkbox\" ${D.底牌 === '已用' ? 'disabled' : ''}><span>用底牌：可越界出一招，冷却中也能召（一局一次${D.底牌 === '已用' ? '，已用过' : ''}）</span></label>\n        <button type=\"button\" class=\"jp-btn pri\" data-go ${cantSummon ? 'disabled' : ''}>开门</button>\n      </div>\n    </section>`;\n  }\n\n  function records(D) {\n    const list = (Array.isArray(D.记录) ? D.记录 : []).slice().reverse();\n    return `<section class=\"jp-sec\" data-part=\"rec\"><h5 class=\"jp-st\">代打记录<em>最多 10 条</em></h5>\n      ${list.length ? `<ol class=\"hero-rec\">${list.map((r) => `<li><b>${U.esc(r.人物)}</b><span>${U.esc(r.出处)}</span><p>${U.esc(r.委托)} → ${U.esc(r.结果)}</p><time>${U.short(r.日期)}</time></li>`).join('')}</ol>` : '<p class=\"jp-none\">还没请过谁。</p>'}</section>`;\n  }\n\n  function say(G, S) {\n    const D = G.代打 || {}, c = (G.口吻 && G.口吻.称呼) || '宿主', st = stateOf(D, S);\n    if (st === 'on') return `${D.上身中.人物}已入你身（第 ${D.上身中.已过轮} 轮）。${c}且观其出手。`;\n    if (st === 'req') return `星门已叩响，${D.请求.人物}将于下一轮降临。`;\n    if (st === 'cd') return `${c}元气未复，星门尚在封霜冷却中。`;\n    return `${c}欲借诸天哪一位的手？当前肉身承载战力上限 ${fmtCap(D.承载上限)}。`;\n  }\n\n  function page(S, kit) {\n    const G = S.金手指;\n    if (!G || G.类型 !== '诸天代打' || !G.代打) return null;\n    const D = G.代打;\n    const lock = U.disabled(kit);\n    const el = U.frag(`<div class=\"jp jp-in\" data-sys=\"hero\" data-motion=\"${U.motionOf(kit)}\">\n      <div class=\"hero-sky\" aria-hidden=\"true\"></div>\n      ${U.head(G, { mark, stats: [{ k: 'cap', v: fmtCap(D.承载上限), u: '战力', label: '承载上限' }] }, kit)}\n      ${U.lockBanner(lock)}\n      ${gate(D, S)}\n      ${wall(D, S, '全部', lock)}\n      ${records(D)}\n      ${U.tasks(G, S)}\n      ${U.ledger(G)}\n      ${U.caveat()}\n    </div>`);\n    [...el.children].forEach((c, i) => c.style.setProperty('--i', String(i)));\n    U.bindToneEditor(el, G, kit);\n    bind(el, S, kit);\n    setTimeout(() => U.typeIn(el.querySelector('.jp-say'), say(G, S), kit), 120);\n    return el;\n  }\n\n  function bind(el, initialS, kit) {\n    let curS = initialS;\n    let sel = null;\n    let filterTier = '全部';\n    let busy = false;\n\n    async function doSummon(payload) {\n      if (busy) return;\n      const lock = U.disabled(kit);\n      if (lock) { U.toast(el, lock); return; }\n      busy = true;\n      const still = U.still(kit);\n      try {\n        const r = await U.act('召唤', payload, { deferRefresh: true });\n        if (!r || !r.ok) { U.toast(el, (r && r.why) || '召唤失败'); return; }\n        curS = r.stat || curS;\n        const nextG = curS.金手指, nextD = nextG.代打;\n        const g = U.swap(el, 'gate', gate(nextD, curS));\n        if (g) g.style.setProperty('--i', '0');\n        U.swap(el, 'wall', wall(nextD, curS, filterTier, null));\n        U.swap(el, 'rec', records(nextD));\n        U.typeIn(el.querySelector('.jp-say'), say(nextG, curS), kit);\n        U.toast(el, `已叩门召唤 ${r.请求.人物}（下一轮正文上身）`);\n        if (g && !still) {\n          g.classList.add('open');\n          const door = g.querySelector('.hero-door');\n          if (door) {\n            const dr = door.getBoundingClientRect(), hr = el.getBoundingClientRect();\n            U.burst(el, dr.left - hr.left + dr.width / 2, dr.top - hr.top + dr.height / 2, [r.色 || '#B994FF', '#FFD36B', '#fff'], kit, 24, 130);\n          }\n          setTimeout(() => { if (g.isConnected) g.classList.remove('open'); }, 1800);\n        }\n        setTimeout(() => U.syncBar(), still ? 0 : 900);\n      } finally {\n        busy = false;\n      }\n    }\n\n    el.addEventListener('click', (e) => {\n      const ft = e.target.closest('[data-ft]');\n      if (ft) {\n        filterTier = ft.dataset.ft;\n        sel = null;\n        const nextD = curS.金手指.代打;\n        U.swap(el, 'wall', wall(nextD, curS, filterTier, U.disabled(kit)));\n        return;\n      }\n      if (e.target.closest('[data-custom-open]')) {\n        const box = el.querySelector('.hero-cus');\n        if (box) box.hidden = !box.hidden;\n        return;\n      }\n      if (e.target.closest('[data-custom-cancel]')) {\n        const box = el.querySelector('.hero-cus');\n        if (box) box.hidden = true;\n        return;\n      }\n      if (e.target.closest('[data-custom-go]')) {\n        const box = el.querySelector('.hero-cus');\n        if (!box) return;\n        const val = (k) => { const x = box.querySelector(`[data-cf=\"${k}\"]`); return x ? x.value.trim() : ''; };\n        const dp = box.querySelector('[data-cf=\"底牌\"]');\n        doSummon({\n          自定义: true,\n          人物: val('人物'),\n          出处: val('出处'),\n          阶段: val('阶段'),\n          品阶: val('品阶'),\n          说明: val('说明'),\n          委托: val('委托'),\n          底牌: !!(dp && dp.checked),\n        });\n        return;\n      }\n      const c = e.target.closest('.hero-c');\n      if (c) {\n        const D = curS.金手指.代打;\n        const st = stateOf(D, curS);\n        if (st === 'on' || st === 'req') { U.toast(el, '已有一位在路上或正在上身'); return; }\n        sel = c.dataset.n;\n        const h = findHero(sel);\n        el.querySelectorAll('.hero-c').forEach((x) => x.setAttribute('aria-pressed', String(x === c)));\n        const box = el.querySelector('.hero-sum');\n        if (!box || !h) return;\n        box.hidden = false;\n        box.style.setProperty('--hc', h.主题色 || '#B994FF');\n        box.querySelector('.hero-sum-h b').textContent = h.姓名;\n        const meta = box.querySelector('.hero-sum-meta');\n        if (meta) meta.textContent = `${h.出处} · ${h.品阶}阶 · 冷却 ${Math.max(1, (h.冷却天数 || 14) - ((D.加成 && D.加成.冷却缩短) || 0))} 天`;\n        const stgSel = box.querySelector('[data-stage]');\n        if (stgSel) {\n          const stages = Array.isArray(h.阶段) ? h.阶段 : [];\n          stgSel.innerHTML = stages.map((s) => `<option value=\"${U.esc(s.名称)}\">${U.esc(s.名称)}（战力 ${U.esc(s.战力文本 || fmtCap(s.战力 || 0))}）</option>`).join('');\n          // 预选不超过承载上限的最高阶段\n          let pickIdx = 0;\n          stages.forEach((s, i) => { if (Number(s.战力 || 0) <= D.承载上限) pickIdx = i; });\n          if (stages[pickIdx]) stgSel.value = stages[pickIdx].名称;\n        }\n        if (st === 'cd') {\n          const dp = box.querySelector('.hero-sum-dp input');\n          if (dp && !dp.disabled) dp.checked = true;\n        }\n        return;\n      }\n      if (e.target.closest('[data-go]')) {\n        const box = el.querySelector('.hero-sum');\n        if (!box || !sel) { U.toast(el, '请先点选一位诸天主角'); return; }\n        const stgSel = box.querySelector('[data-stage]');\n        const dp = box.querySelector('.hero-sum-dp input');\n        doSummon({\n          人物: sel,\n          阶段: stgSel ? stgSel.value : '',\n          委托: box.querySelector('.hero-sum-in input').value.trim(),\n          底牌: !!(dp && dp.checked),\n        });\n      }\n    });\n  }\n\n  function dock(S, kit) {\n    const G = S && S.金手指;\n    if (!G || G.类型 !== '诸天代打' || !G.代打) return null;\n    const D = G.代打, st = stateOf(D, S);\n    if (st === 'cd') {\n      const d = U.daysTo(S && S.时空 && S.时空.外界日期, D.冷却至);\n      return U.dockMark('hero', iconPath, `${d}<small>天</small>`, 'dim', `诸天代打 · 冷却至 ${U.short(D.冷却至)}`, kit, INFO.页签);\n    }\n    if (st === 'on') return U.dockMark('hero', iconPath, U.esc(D.上身中.人物), 'hot', `上身中 · 第 ${D.上身中.已过轮} 轮`, kit, INFO.页签);\n    if (st === 'req') return U.dockMark('hero', iconPath, '叩门', 'hot', `已叩门：${D.请求.人物}`, kit, INFO.页签);\n    return U.dockMark('hero', iconPath, '开', '', `诸天代打 · 承载上限 ${fmtCap(D.承载上限)}`, kit, INFO.页签);\n  }\n\n  // ── 正文 <代打> 块渲染器 ──\n  function renderHeroProse(body, hc, kit) {\n    const paras = String(body || '').split(/\\n+/).map((x) => x.trim()).filter(Boolean);\n    return paras.map((line) => {\n      const parts = [];\n      const re = /\\{([^}]{1,16})\\}「([^」]*)」/gu;\n      let last = 0, m;\n      while ((m = re.exec(line))) {\n        if (m.index > last) parts.push(line.slice(last, m.index));\n        parts.push(kit.h('span', { class: 'qt-dlg', style: { '--hc': hc } },\n          kit.h('b', { text: m[1] }),\n          `「${m[2]}」`));\n        last = m.index + m[0].length;\n      }\n      if (last < line.length) parts.push(line.slice(last));\n      return kit.h('p', {}, parts);\n    });\n  }\n\n  const takeoverBlock = {\n    render(seg, kit) {\n      const { meta, body } = U.parseBlock(seg.inner);\n      const st = kit && kit.env && kit.env.stat;\n      const D = st && st.金手指 && st.金手指.代打;\n      const whoName = meta.人物 || (D && D.上身中 && D.上身中.人物) || '诸天来客';\n      const h = findHero(whoName);\n      const hc = (h && h.主题色) || '#B994FF';\n      const u = D && D.上身中 && D.上身中.人物 === whoName ? D.上身中 : null;\n      const t = kit && typeof kit.playAt === 'function' ? kit.playAt() : null;\n      return kit.h('section', {\n        class: 'qt-blk qt-hero' + (t != null ? ' in' : ''),\n        style: { '--hc': hc, ...(t != null ? { '--gf-t': `-${t.toFixed(2)}s` } : {}) },\n      },\n      kit.h('i', { class: 'qt-hero-g', 'aria-hidden': 'true', text: lastChar(whoName) }),\n      kit.h('i', { class: 'qt-hero-bar', 'aria-hidden': 'true' }),\n      kit.h('header', {},\n        kit.h('span', { class: 'qt-k', text: u && u.底牌 ? '底牌上身' : '上身' }),\n        kit.h('b', { text: whoName }),\n        kit.h('span', { text: [meta.出处, meta.阶段].filter(Boolean).join(' · ') }),\n        u ? kit.h('em', { text: `第 ${u.已过轮} 轮` }) : null),\n      kit.h('div', { class: 'qt-body' }, renderHeroProse(body, hc, kit)));\n    },\n  };\n\n  const pageCss = `\n#dl-root .jp[data-sys=\"hero\"]{background:radial-gradient(70% 50% at 80% 0%,rgba(185,148,255,.16),transparent 60%),radial-gradient(60% 40% at 0% 100%,rgba(255,211,107,.06),transparent 70%),linear-gradient(180deg,#0e0920,#05030c)}\n#dl-root .hero-sky{position:absolute;inset:0;z-index:-1;pointer-events:none;background-image:radial-gradient(1px 1px at 12% 18%,#fff9,transparent),radial-gradient(1px 1px at 33% 62%,#fff7,transparent),radial-gradient(1.4px 1.4px at 58% 22%,#FFD36Bcc,transparent),radial-gradient(1px 1px at 74% 70%,#fff8,transparent),radial-gradient(1px 1px at 88% 34%,#d9c8ffaa,transparent),radial-gradient(1.2px 1.2px at 22% 84%,#fff6,transparent),radial-gradient(1px 1px at 48% 92%,#fff6,transparent),radial-gradient(1px 1px at 92% 88%,#FFD36B99,transparent);background-size:340px 340px;animation:heroDrift 60s linear infinite}\n@keyframes heroDrift{to{background-position:340px 170px}}\n#dl-root .jp[data-sys=\"hero\"] .jp-hd{border-bottom-color:rgba(255,211,107,.25)}\n#dl-root .jp[data-sys=\"hero\"] .jp-nm b{color:#FFE7A8}\n#dl-root .hero-mk1{transform-origin:0 0;animation:jpSpin 30s linear infinite}#dl-root .hero-mk2{transform-origin:0 0;animation:jpSpin 12s linear infinite reverse}\n#dl-root .hero-gt{display:grid;grid-template-columns:220px 1fr;gap:22px;align-items:center}\n#dl-root .hero-door{position:relative;aspect-ratio:1}\n#dl-root .hero-door svg{position:relative;z-index:1;width:100%;height:100%;overflow:visible}\n#dl-root .hero-door .gold{fill:none;stroke:#FFD36B;stroke-width:1;opacity:.75}\n#dl-root .hero-door .vi{fill:none;stroke:#B994FF;stroke-width:1;opacity:.55}\n#dl-root .hero-door text{font:700 12px var(--serif);fill:#d9c8ff;text-anchor:middle;opacity:.7}\n#dl-root .hero-door .g1{transform-origin:0 0;animation:jpSpin 50s linear infinite}\n#dl-root .hero-door .g2{transform-origin:0 0;animation:jpSpin 34s linear infinite reverse}\n#dl-root .hero-door .g3{transform-origin:0 0;animation:jpSpin 14s linear infinite}\n#dl-root .hero-door .vx{transform-origin:0 0;animation:jpSpin 9s linear infinite;opacity:.45;transition:opacity .6s}\n#dl-root .hero-door .arm{fill:none;stroke:#fff;stroke-width:1.2;opacity:.35}\n#dl-root .hero-door .who{font:900 44px var(--serif);fill:#fff;opacity:1;filter:drop-shadow(0 0 10px var(--hc));animation:heroWho 2.4s ease-in-out infinite}\n@keyframes heroWho{50%{opacity:.75}}\n#dl-root .hero-gt[data-st=\"req\"] .vx,#dl-root .hero-gt[data-st=\"on\"] .vx{opacity:1;animation-duration:3s}\n#dl-root .hero-gt[data-st=\"on\"] .g3{animation-duration:4s}\n#dl-root .hero-beam{position:absolute;left:50%;bottom:50%;z-index:0;width:60px;height:0;margin-left:-30px;background:linear-gradient(0deg,var(--hc),color-mix(in srgb,var(--hc) 40%,transparent) 40%,transparent);filter:blur(6px);opacity:0;pointer-events:none}\n#dl-root .hero-gt[data-st=\"on\"] .hero-beam,#dl-root .hero-gt[data-st=\"req\"] .hero-beam{height:120%;opacity:.45;animation:heroBeam 2.6s ease-in-out infinite}\n#dl-root .hero-gt.open .hero-beam{animation:heroOpen 1.8s cubic-bezier(.2,.7,.2,1) both}\n@keyframes heroBeam{50%{opacity:.7;width:76px;margin-left:-38px}}\n@keyframes heroOpen{0%{height:0;opacity:0;width:20px;margin-left:-10px}25%{height:500px;opacity:1;width:100px;margin-left:-50px;filter:blur(3px)}100%{height:120%;opacity:.45;width:60px;margin-left:-30px}}\n#dl-root .hero-frost{position:absolute;inset:6%;z-index:2;border-radius:50%;opacity:0;pointer-events:none;background:radial-gradient(circle,rgba(200,230,255,.08),rgba(170,210,255,.28) 70%,transparent 72%),repeating-conic-gradient(from 10deg,rgba(220,240,255,.22) 0 2deg,transparent 2deg 30deg);transition:opacity .7s}\n#dl-root .hero-gt[data-st=\"cd\"] .hero-frost{opacity:1}\n#dl-root .hero-gt[data-st=\"cd\"] .hero-door svg{filter:grayscale(.7) brightness(.7) hue-rotate(40deg)}\n#dl-root .hero-st{margin:0;font:900 21px/1.1 var(--serif);letter-spacing:.26em;color:#FFE7A8;text-shadow:0 0 16px rgba(255,211,107,.4)}\n#dl-root .hero-gt[data-st=\"cd\"] .hero-st{color:#bfe0ff;text-shadow:0 0 16px rgba(160,210,255,.5)}\n#dl-root .hero-gt[data-st=\"on\"] .hero-st,#dl-root .hero-gt[data-st=\"req\"] .hero-st{color:var(--hc);text-shadow:0 0 16px var(--hc)}\n#dl-root .hero-who{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:8px 0 0}\n#dl-root .hero-who b{font:900 19px/1 var(--serif);color:#fff}#dl-root .hero-who span{font:600 11.5px var(--mono);color:rgba(244,239,230,.72)}\n#dl-root .hero-rd{display:flex;align-items:center;gap:4px;margin:8px 0 0;font-size:11.5px;color:rgba(244,239,230,.6)}\n#dl-root .hero-rd i{width:16px;height:6px;background:rgba(255,255,255,.1);transform:skewX(-20deg)}\n#dl-root .hero-rd i.on{background:var(--hc);box-shadow:0 0 6px var(--hc)}\n#dl-root .hero-rd span{margin-left:8px}\n#dl-root .hero-q{margin:6px 0 0;font:13px/1.6 var(--serif);color:#f4efe6}\n#dl-root .hero-n{margin:6px 0 0;font-size:12.5px;color:rgba(244,239,230,.72)}\n#dl-root .hero-cd{display:flex;align-items:baseline;gap:8px;margin:8px 0 0}\n#dl-root .hero-cd b{font:800 38px/1 var(--mono);color:#bfe0ff;text-shadow:0 0 14px rgba(160,210,255,.6)}\n#dl-root .hero-cd span{color:rgba(244,239,230,.72);font-size:12.5px}\n#dl-root .hero-kv{display:grid;grid-template-columns:repeat(4,auto);justify-content:start;gap:4px 20px;margin:12px 0 0;padding-top:10px;border-top:1px solid rgba(255,211,107,.18)}\n#dl-root .hero-kv dt{font:600 10px/1.6 var(--mono);letter-spacing:.18em;color:rgba(244,239,230,.52)}\n#dl-root .hero-kv dd{margin:0;font:700 15px/1.2 var(--mono);color:#fff}#dl-root .hero-kv dd small{font-size:11px;color:rgba(244,239,230,.52)}\n#dl-root .hero-kv dd.gold{color:#FFD36B;text-shadow:0 0 10px rgba(255,211,107,.6)}#dl-root .hero-kv dd.used{color:rgba(244,239,230,.45);text-decoration:line-through}\n#dl-root .hero-wl-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}\n#dl-root .hero-wl-hd .jp-st{margin:0;flex:1}\n#dl-root .hero-cus-btn{height:26px;padding:0 10px;font-size:11.5px}\n#dl-root .hero-filt{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px}\n#dl-root .hero-filt button{height:24px;padding:0 10px;border:1px solid rgba(185,148,255,.28);border-radius:3px;background:rgba(16,10,32,.6);color:rgba(244,239,230,.75);font:600 11px/1 var(--mono);cursor:pointer}\n#dl-root .hero-filt button[aria-pressed=\"true\"]{border-color:#FFD36B;color:#0e0920;background:#FFD36B}\n#dl-root .hero-cus{margin-bottom:12px;padding:12px;border:1px solid rgba(185,148,255,.45);border-radius:3px;background:rgba(18,12,38,.85);display:grid;gap:8px}\n#dl-root .hero-cus[hidden]{display:none}\n#dl-root .hero-cus-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}\n#dl-root .hero-cus label{display:grid;gap:4px;font-size:11px;color:rgba(244,239,230,.72)}\n#dl-root .hero-cus-act{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-end}\n#dl-root .hero-cus-act .hero-sum-dp{margin-right:auto}\n#dl-root .hero-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(146px,1fr));gap:8px}\n#dl-root .hero-c{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:140px;padding:10px 11px;text-align:left;border:1px solid color-mix(in srgb,var(--hc) 35%,transparent);border-radius:3px;background:linear-gradient(170deg,color-mix(in srgb,var(--hc) 20%,#0b0718),#07040f 70%);overflow:hidden;cursor:pointer;transition:transform .25s,border-color .25s,box-shadow .25s}\n#dl-root .hero-c::before{content:\"\";position:absolute;left:0;right:0;top:0;height:2px;background:var(--hc);box-shadow:0 0 10px var(--hc)}\n#dl-root .hero-c:hover{transform:translateY(-2px);border-color:var(--hc);box-shadow:0 8px 20px -8px var(--hc)}\n#dl-root .hero-c[aria-pressed=\"true\"]{border-color:var(--hc);box-shadow:0 0 0 1px var(--hc),0 0 22px -4px var(--hc)}\n#dl-root .hero-c-g{position:absolute;right:-6px;bottom:-22px;z-index:-1;font:900 96px/1 var(--serif);font-style:normal;color:transparent;-webkit-text-stroke:1px color-mix(in srgb,var(--hc) 55%,transparent);opacity:.55}\n#dl-root .hero-c-t{padding:1px 5px;font:800 10px/1.4 var(--mono);color:#0b0b10;background:var(--c1,#ccc);border-radius:2px}\n#dl-root .hero-c b{margin-top:4px;font:900 16px/1.2 var(--serif);letter-spacing:.08em;color:#fff;text-shadow:0 0 10px var(--hc)}\n#dl-root .hero-c-s{font:600 11px/1.4 var(--serif);color:var(--hc)}\n#dl-root .hero-c-l{font:500 10.5px/1.4 var(--mono);color:rgba(244,239,230,.58)}\n#dl-root .hero-c-p{margin-top:auto;padding-top:5px;font-size:11px;line-height:1.45;color:rgba(244,239,230,.72);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}\n#dl-root .hero-wl[data-frost] .hero-c{filter:saturate(.3) brightness(.72)}\n#dl-root .hero-sum{display:grid;grid-template-columns:1fr auto;gap:8px 14px;align-items:center;margin-top:12px;padding:12px 14px;border:1px solid var(--hc);border-radius:3px;background:linear-gradient(90deg,color-mix(in srgb,var(--hc) 14%,transparent),rgba(10,6,22,.85))}\n#dl-root .hero-sum[hidden]{display:none}\n#dl-root .hero-sum-h{margin:0;grid-column:1/-1;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;font:700 13px/1.3 var(--serif);color:rgba(244,239,230,.75)}\n#dl-root .hero-sum-h b{color:var(--hc);font-size:16px}\n#dl-root .hero-sum-h span{font:500 11px var(--mono);color:rgba(244,239,230,.58)}\n#dl-root .hero-sum-stg,#dl-root .hero-sum-in{display:flex;align-items:center;gap:8px;font-size:12px;color:rgba(244,239,230,.75)}\n#dl-root .hero-sum-stg select{flex:1;min-width:0}\n#dl-root .hero-sum-in{border-bottom:1px solid color-mix(in srgb,var(--hc) 50%,transparent)}\n#dl-root .hero-sum-in span{font:700 12px var(--serif);letter-spacing:.16em;color:var(--hc);flex:none}\n#dl-root .hero-sum-in input{flex:1;min-width:0;padding:6px 0;font:13.5px var(--serif);color:#fff;background:none;border:0;outline:0}\n#dl-root .hero-sum-dp{display:flex;align-items:center;gap:8px;font-size:12px;color:#FFD36B;cursor:pointer}\n#dl-root .hero-sum-dp input{accent-color:#FFD36B}\n#dl-root .hero-sum .jp-btn.pri{grid-row:2/5;grid-column:2;--s1:var(--hc);--s2:#0b0718;--sg:var(--hc);min-height:48px;padding:0 22px}\n#dl-root .hero-rec{display:grid;gap:5px;margin:0;padding:0;list-style:none}\n#dl-root .hero-rec li{display:grid;grid-template-columns:auto auto 1fr auto;gap:10px;align-items:baseline;font-size:12px;color:rgba(244,239,230,.58)}\n#dl-root .hero-rec b{font:700 13px var(--serif);color:#FFE7A8}#dl-root .hero-rec p{margin:0;color:rgba(244,239,230,.78)}#dl-root .hero-rec time{font-family:var(--mono)}\n@container jp (max-width:560px){\n#dl-root .hero-gt{grid-template-columns:120px 1fr;gap:14px;align-items:start}\n#dl-root .hero-kv{grid-template-columns:repeat(2,auto);grid-column:1/-1}\n#dl-root .hero-cards{grid-template-columns:repeat(2,1fr)}\n#dl-root .hero-cus-grid{grid-template-columns:1fr}\n#dl-root .hero-sum{grid-template-columns:1fr}#dl-root .hero-sum .jp-btn.pri{grid-row:auto;grid-column:auto}\n#dl-root .hero-rec li{grid-template-columns:auto 1fr auto}#dl-root .hero-rec li span{display:none}\n}\n#dl-root:is([data-motion=\"reduced\"],[data-motion=\"off\"]) .hero-sky,\n#dl-root:is([data-motion=\"reduced\"],[data-motion=\"off\"]) .hero-door g,\n#dl-root:is([data-motion=\"reduced\"],[data-motion=\"off\"]) .hero-beam{animation:none!important}\n\n/* 正文 <代打> 块 */\n[data-dlp-theme] .qt-hero{position:relative;overflow:hidden;margin:16px 0;padding:14px 18px 14px 26px;border:1px solid color-mix(in srgb,var(--hc,#B994FF) 42%,transparent);border-radius:3px;background:linear-gradient(100deg,color-mix(in srgb,var(--hc,#B994FF) 16%,#0b0812),#08060d 62%);isolation:isolate}\n[data-dlp-theme] .qt-hero-bar{position:absolute;left:0;top:0;bottom:0;width:5px;background:linear-gradient(0deg,var(--hc,#B994FF),#fff 50%,var(--hc,#B994FF));background-size:100% 200%;box-shadow:0 0 16px var(--hc,#B994FF);animation:qtHeroBar 2.2s linear infinite}\n@keyframes qtHeroBar{to{background-position:0 -200%}}\n[data-dlp-theme] .qt-hero-g{position:absolute;right:-8px;bottom:-32px;z-index:-1;font:900 150px/1 var(--dlp-serif,serif);font-style:normal;color:transparent;-webkit-text-stroke:1.5px color-mix(in srgb,var(--hc,#B994FF) 45%,transparent);opacity:.6;pointer-events:none}\n[data-dlp-theme] .qt-hero header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}\n[data-dlp-theme] .qt-hero .qt-k{padding:2px 7px;font:800 10.5px/1.4 ui-monospace,Consolas,monospace;color:#0b0812;background:var(--hc,#B994FF);letter-spacing:.22em;border-radius:2px}\n[data-dlp-theme] .qt-hero header b{font:900 18px/1 var(--dlp-serif,serif);letter-spacing:.12em;color:#fff;text-shadow:0 0 10px var(--hc,#B994FF)}\n[data-dlp-theme] .qt-hero header span:not(.qt-k){font:600 11.5px/1 ui-monospace,Consolas,monospace;color:var(--hc,#B994FF)}\n[data-dlp-theme] .qt-hero header em{margin-left:auto;padding:2px 7px;font:700 10.5px/1.4 ui-monospace,Consolas,monospace;font-style:normal;color:#0b0812;background:var(--hc,#B994FF);border-radius:2px}\n[data-dlp-theme] .qt-hero .qt-body p{margin:6px 0;color:#e6e1ee;line-height:1.78}\n[data-dlp-theme] .qt-hero .qt-dlg{color:#fff}[data-dlp-theme] .qt-hero .qt-dlg b{color:var(--hc,#B994FF);margin-right:2px}\n:is([data-dlp-motion=\"reduced\"],[data-dlp-motion=\"off\"]) .qt-hero-bar{animation:none!important}\n@media (prefers-reduced-motion:reduce){[data-dlp-theme] .qt-hero-bar{animation:none!important}}\n`;\n\n  return {\n    css: U.CSS + pageCss,\n    blocks: { 系统: U.systemBlock, 代打: takeoverBlock },\n    bar: { tab: INFO.页签, iconPath, when: U.mine, page, dock },\n  };\n}\n\nreturn DLGF_PAGE_诸天代打(GF, INFO, BRIDGE, DLGF_SHARED(GF, INFO, BRIDGE));";
 /* 斗罗金手指·<类型>（酒馆助手脚本，模块方式加载）
  * build.py 在本段之前注入：
  *   import registerMvuSchema、GF（本金手指类型名）、共用/规则.js、共用/气运.js（+按需 气运词条库.js）、
