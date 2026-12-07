@@ -1,4 +1,4 @@
-// 斗罗远程正文 workshop.js 3.0.0
+// 斗罗远程正文 workshop.js 3.0.1
 // 斗罗创意工坊卡内入口：由 创意工坊/site/entry/build.mjs 生成，源码在 entry/src、shared 和 变量系统/源码/开局/存档.js，别手改。连接 https://douluo.730107129.xyz
 (() => {
 'use strict';
@@ -138,11 +138,14 @@ function isCoreScript(name) {
   const n = String(name ?? '');
   return CORE_SCRIPTS.includes(n) || BUILTIN_CORES.some(c => n === `斗罗核心·${c}`) || BUILTIN_GFS.some(g => n === `斗罗金手指·${g}`);
 }
-const isEntryScript = name => String(name ?? '') === ENTRY_SCRIPT;
+const SPOOF_CHARS = /[\s\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3000\uFEFF]+/gu;
+const cleanProtectedName = name => String(name ?? '').replace(SPOOF_CHARS, '');
+
+const isEntryScript = name => cleanProtectedName(name) === ENTRY_SCRIPT;
 
 /** 主世界书里的版本戳条目：开局页装、更新世界书时靠它认版本（远程世界书）。作品不能替换、停用它，也不能新添同名条目 */
 const BOOK_STAMP = '斗罗世界书版本';
-const isBookStamp = name => String(name ?? '') === BOOK_STAMP;
+const isBookStamp = name => cleanProtectedName(name) === BOOK_STAMP;
 
 /** 头像的“身份”：全名 + 变体名（变体可空）。同一身份 = 替换内置那张 */
 const avatarKey = (全名, 变体) => `${String(全名 ?? '').trim()}|${String(变体 ?? '').trim()}`;
@@ -2309,7 +2312,7 @@ async function readBackups(tv, ids) {
 
 async function deleteBackups(tv, ids) {
   if (!ids.size || !tv.bookNames().includes(BACKUP_BOOK)) return;
-  const { worldbook } = await tv.deleteEntries(BACKUP_BOOK, e => ids.has(backupId(e.name)));
+  const { worldbook } = (await tv.deleteEntries(BACKUP_BOOK, e => ids.has(backupId(e.name)))) ?? {};
   if (Array.isArray(worldbook) && !worldbook.length) await tv.deleteBook(BACKUP_BOOK);
 }
 return { STATE_KEY, BACKUP_BOOK, KEEP_PREFIX, readState, writeState, touchLastCheck, writeBackups, readBackups, deleteBackups };
