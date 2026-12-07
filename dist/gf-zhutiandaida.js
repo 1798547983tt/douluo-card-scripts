@@ -1,4 +1,4 @@
-// 斗罗远程正文 gf-zhutiandaida.js 3.0.2
+// 斗罗远程正文 gf-zhutiandaida.js 3.1.0
 // 斗罗金手指·诸天代打：由 源码/build.py 生成，勿手改。逻辑见 源码/金手指/类型/诸天代打.js，主页面见 源码/金手指/页面/，接线见 源码/金手指/入口.js。
 import { registerMvuSchema } from "https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource/dist/util/mvu_zod.js";
 
@@ -569,9 +569,9 @@ function parseWalletHint(text, part) {
   return null;
 }
 
-/* 斗罗变量 · 3.0.0 全维度综合战力与 2d10 对抗骰裁决引擎（纯函数，不碰 DOM / z / 宿主）
- * 依赖（同一作用域）：共用/规则.js；宗门血脉加载后可读 bloodTier / BLOOD_TIERS。
- * 设计依据：ADR 0016（废除等效等级，改用全维度乘算战力、2d10 对抗骰与四闸防口胡裁决）。
+/* 斗罗变量 · 3.1.0 全维度综合战力与真战斗 2d10 对抗骰引擎（纯函数，不碰 DOM / z / 宿主）
+ * 依赖（同一作用域）：共用/规则.js；宗门血脉加载后可读 bloodTier / bloodLine / BLOOD_TIERS。
+ * 设计依据：ADR 0016、ADR 0018（全维度乘算战力、五槽同源统合血脉、凡神平滑收敛与纯交战 2d10 对抗骰参考）。
  */
 
 // ───────── 1. 基准修为战力标尺与双向折算 ─────────
@@ -714,19 +714,35 @@ function beastBasePower(years, fierce) {
   return Math.round(logLogInterp(BEAST_POWER_PTS, years));
 }
 
-// ───────── 2. 三大乘区全维度战力拆解 ─────────
-// 温和递减压缩：防止单一子项叠到离谱，同时不设死板硬上限
+// ───────── 2. 三大乘区全维度战力拆解与凡神平滑收敛 ─────────
+// 温和递减压缩：防止极端叠加失控，同时保留高配神脉断层优势
 function softGain(x, knee = 0.8, tail = 0.45) {
   if (!isNum(x) || x <= 0) return x || 0;
   return x <= knee ? x : knee + (x - knee) * tail;
 }
 
+// 凡神平滑收敛：凡间中低阶（≤75级）神脉与越限魂环全额释放跨大阶潜力；高阶凡俗至百级神阶后基准已内含神躯与神环质变，超额配置增幅平滑收窄防破神王线
+function divineScale(lv) {
+  if (!isNum(lv) || lv <= 75) return 1.0;
+  if (lv <= 95) return 1.0 - 0.35 * ((lv - 75) / 20);
+  if (lv <= 100) return 0.65 - 0.41 * ((lv - 95) / 5);
+  if (lv <= 120) return 0.24 - 0.08 * ((lv - 100) / 20);
+  return 0.14;
+}
+
 const SOUL_QUALITY_GAIN = Object.freeze({
-  废: -0.30, 普通: 0, 优秀: 0.12, 顶级: 0.28, 神级: 0.65, 超神级: 1.20,
+  废: -0.30, 普通: 0, 优秀: 0.12, 顶级: 0.30, 神级: 0.80, 超神级: 1.65,
 });
 const BLOOD_TIER_GAIN = Object.freeze({
-  凡血: 0.04, 灵血: 0.10, 真灵: 0.22, 帝皇: 0.42, 至尊: 0.72, 太初: 1.25,
+  凡血: 0.06, 灵血: 0.14, 真灵: 0.35, 帝皇: 1.05, 至尊: 3.10, 太初: 5.20,
 });
+// 血脉气血魂环阶梯威能（如金龙王十八封每两封一环：前4环各+12%，5-7环各+20%，8-9环各+28%）
+function calcBloodRingGain(count) {
+  let g = 0;
+  const n = clampN(Math.round(count || 0), 0, 10);
+  for (let i = 1; i <= n; i += 1) g += i <= 4 ? 0.12 : i <= 7 ? 0.20 : 0.28;
+  return Math.min(2.0, g);
+}
 // 魂兽本体基准已含自身年限对应的常规血脉，仅超出年限预期的上位血脉计额外本源增幅
 function beastExpectedBloodGain(years, fierce) {
   if (!isNum(years) || years <= 0) return 0;
@@ -734,7 +750,7 @@ function beastExpectedBloodGain(years, fierce) {
   if (fierce || years >= 200000) return 0.35;
   if (years >= 100000) return 0.22;
   if (years >= 10000) return 0.10;
-  return 0.04;
+  return 0.05;
 }
 
 const LUCK_COMBAT_RE = /战力|交战|对敌|杀伐|破防|攻伐|强攻|暴击|锋芒|霸体|不败|越阶|越级|死战|血战|神威|剑意|枪意|拳意|锤意|无敌|护体|减伤|压制对手/u;
@@ -757,7 +773,7 @@ const ARMOR_MUL_PTS = Object.freeze({
 });
 
 const MECH_POWER_FLOOR = Object.freeze({ 白: 300, 黄: 3500, 紫: 25000, 黑: 250000, 红: 2500000 });
-const ARTIFACT_SUPER_RE = /海神三叉戟|三叉戟|修罗剑|修罗魔剑|修罗血剑|黄金龙枪|白银龙枪|银龙枪|天圣裂渊戟|龙神核心|龙神之心|永恒之眼|三界审判之剑|混沌之剑|恨地无环|审判天平|超神器/u;
+const ARTIFACT_SUPER_RE = /龙神枪|龙神战甲|升龙柱|海神三叉戟|三叉戟|修罗剑|修罗魔剑|修罗血剑|黄金龙枪|白银龙枪|银龙枪|天圣裂渊戟|龙神核心|龙神之心|永恒之眼|三界审判之剑|混沌之剑|恨地无环|审判天平|超神器/u;
 const ARTIFACT_HALF_RE = /半神器|伪神器|神器雏形|残片|仿品/u;
 const ARTIFACT_GAIN = Object.freeze({ 半神器: 0.25, 神器: 0.75, 超神器: 1.85 });
 
@@ -842,60 +858,79 @@ function calcBasePower(p, part) {
   return Math.max(8, Math.round(base));
 }
 
-/** 计算乘区一：天赋本源区（武魂品质、双生三生底蕴、血脉品阶×浓度×觉醒、战斗气运词条） */
-function calcOriginMultiplier(p, details) {
-  let sum = 0;
+/** 计算乘区一：天赋本源区（武魂子乘区 × 血脉气运子乘区；支持血脉形态超神武魂、幼年期渐进释放、五槽跨系血脉与凡神收敛） */
+function calcOriginMultiplier(p, baseLv, details) {
+  let soulSum = 0;
+  let bloodSum = 0;
   const isBeastOnly = !isNum(p && p.魂力等级) && isNum(p && p.修为年限);
   const souls = entriesOf(p && p.武魂).filter(([, w]) => w && w.形态 !== '血脉');
   const bloodRings = entriesOf(p && p.武魂).filter(([, w]) => w && w.形态 === '血脉');
+  const lvScale = isNum(baseLv) && baseLv < 30 ? (0.35 + 0.65 * clampN(baseLv / 30, 0, 1)) : 1;
 
-  if (souls.length) {
-    const cur = activeSoul(p) || souls[0][1];
-    const qg = SOUL_QUALITY_GAIN[cur && cur.品质] ?? 0;
-    if (qg !== 0) {
-      sum += qg;
-      details.push(`${cur.品质}武魂 ${qg > 0 ? '+' : ''}${Math.round(qg * 100)}%`);
+  if (souls.length || bloodRings.length) {
+    const cur = activeSoul(p) || (souls.length ? souls[0][1] : null);
+    let bestQuality = cur ? cur.品质 : null;
+    let bestQg = bestQuality != null ? (SOUL_QUALITY_GAIN[bestQuality] ?? 0) : 0;
+    // 形态为“血脉”的超神/神级武魂（如金龙王血脉、银龙王血脉、龙神血脉）常驻一体生效，取最高品质
+    for (const [, bw] of bloodRings) {
+      const bq = bw && bw.品质;
+      const bqg = SOUL_QUALITY_GAIN[bq] ?? 0;
+      if (bqg > bestQg) { bestQg = bqg; bestQuality = bq; }
+    }
+    if (bestQg !== 0) {
+      const effQg = bestQg > 0 ? bestQg * lvScale : bestQg;
+      soulSum += effQg;
+      details.push(`${bestQuality}武魂 ${effQg > 0 ? '+' : ''}${Math.round(effQg * 100)}%`);
     }
     if (souls.length >= 2) {
-      let extra = souls.length >= 3 ? 0.22 : 0.12;
-      const subRings = souls.filter(([, w]) => w !== cur).reduce((n, [, w]) => n + ((w && w.魂环 && w.魂环.length) || 0), 0);
-      if (subRings > 0) extra += Math.min(0.14, subRings * 0.015);
-      sum += extra;
+      const allSuper = souls.every(([, sw]) => sw && (sw.品质 === '超神级' || sw.品质 === '神级'));
+      const extra = ((souls.length >= 3 ? 0.32 : 0.20) + (allSuper ? 0.22 : 0)) * lvScale;
+      soulSum += extra;
       details.push(`${souls.length >= 3 ? '三生' : '双生'}武魂底蕴 +${Math.round(extra * 100)}%`);
+    } else if (souls.length === 1 && bloodRings.length >= 1) {
+      const extra = 0.18 * lvScale;
+      soulSum += extra;
+      details.push(`武魂气血双修 +${Math.round(extra * 100)}%`);
     }
   }
   if (isNum(p && p.先天魂力) && p.先天魂力 >= 10) {
     const inn = p.先天魂力 >= 20 ? 0.12 : 0.05;
-    sum += inn;
+    soulSum += inn;
   }
 
-  // 血脉（主血脉全额，其余副血脉折半；纯魂兽扣除自身年限已含的常规血脉底数防双算）
+  // 五槽血脉（主血脉全额，其余跨系次脉按 48% 叠加；同源龙神统合已在 finishBloods 去重；觉醒层渐进释放防幼年爆表）
+  let sealRings = 0;
   const bList = entriesOf(p && p.血脉).map(([bn, b]) => {
-    const tier = (b && b.品阶) || (typeof bloodTier === 'function' && b ? bloodTier(b.源位, b.浓度) : '凡血');
-    const baseG = BLOOD_TIER_GAIN[tier] || 0.04;
     const pur = clampN(isNum(b && b.浓度) ? b.浓度 : 60, 0, 100);
+    const tier = (b && b.品阶) || (typeof bloodTier === 'function' && b ? bloodTier(b.源位, pur) : '凡血');
+    const baseG = BLOOD_TIER_GAIN[tier] || 0.06;
     const cap = Math.max(1, isNum(b && b.觉醒上限) && b.觉醒上限 > 0 ? b.觉醒上限 : 9);
     const wake = clampN(isNum(b && b.觉醒层) ? b.觉醒层 : 0, 0, cap);
-    const g = baseG * (0.55 + 0.45 * (pur / 100)) * (0.55 + 0.45 * (wake / cap));
+    if (cap === 18 && wake >= 2) sealRings = Math.max(sealRings, Math.min(9, Math.floor(wake / 2)));
+    const pK = 0.42 + 0.58 * (pur / 100);
+    const wK = 0.28 + 0.72 * Math.pow(wake / cap, 1.15);
+    const g = baseG * pK * wK * lvScale;
     return { bn, tier, g };
   }).sort((a, b) => b.g - a.g);
 
   if (bList.length) {
-    let bg = bList[0].g + bList.slice(1).reduce((acc, x) => acc + x.g * 0.45, 0);
+    let bg = bList[0].g + bList.slice(1).reduce((acc, x) => acc + x.g * 0.48, 0);
     if (isBeastOnly) bg = Math.max(0, bg - beastExpectedBloodGain(p.修为年限, p.凶兽));
-    bg = softGain(bg, 1.0, 0.5);
     if (bg >= 0.02) {
-      sum += bg;
-      details.push(`${bList[0].bn}（${bList[0].tier}）+${Math.round(bg * 100)}%`);
+      bloodSum += bg;
+      const subCnt = bList.length - 1;
+      details.push(`${bList[0].bn}（${bList[0].tier}${subCnt > 0 ? `＋${subCnt}次脉` : ''}）+${Math.round(bg * 100)}%`);
     }
   }
-  // 金龙王/血脉魂环额外气血威能
+
+  // 金龙王/血脉气血魂环威能（显式气血魂环数与十八封破封环数取高，不重算也不漏算）
   let brCount = 0;
   for (const [, bw] of bloodRings) brCount += ((bw && bw.魂环) || []).length;
-  if (brCount > 0) {
-    const brg = Math.min(0.64, brCount * 0.07);
-    sum += brg;
-    details.push(`血脉魂环×${brCount} +${Math.round(brg * 100)}%`);
+  const effBrCount = Math.max(brCount, sealRings);
+  if (effBrCount > 0) {
+    const brg = calcBloodRingGain(effBrCount) * lvScale;
+    bloodSum += brg;
+    details.push(`气血魂环×${effBrCount} +${Math.round(brg * 100)}%`);
   }
 
   // 战斗相关气运词条（仅主角有，受控上限）
@@ -911,47 +946,69 @@ function calcOriginMultiplier(p, details) {
     }
     lg = clampN(lg, -0.25, 0.55);
     if (Math.abs(lg) >= 0.02) {
-      sum += lg;
+      bloodSum += lg;
       details.push(`气运命格 ${lg > 0 ? '+' : ''}${Math.round(lg * 100)}%`);
     }
   }
 
-  return Math.max(0.55, Math.round((1 + softGain(sum, 0.85, 0.40)) * 1000) / 1000);
+  const dScale = divineScale(baseLv);
+  const sScaled = soulSum > 0 ? soulSum * dScale : soulSum;
+  const bScaled = bloodSum > 0 ? bloodSum * dScale : bloodSum;
+  const mSoul = Math.max(0.55, 1 + softGain(sScaled, 2.2, 0.60));
+  const mBlood = Math.max(0.70, 1 + softGain(bScaled, 4.2, 0.62));
+  return Math.max(0.55, Math.round((mSoul * mBlood) * 1000) / 1000);
 }
 
-/** 计算乘区二：修为构筑区（魂环年限偏离［未填环NPC按标准配环兜底］、六部位+外附魂骨、魂核形态、有意识魂灵、精神力越阶、功法与自创魂技） */
-function calcBuildMultiplier(p, part, details) {
+function calcSingleSoulRingGain(rings) {
+  if (!Array.isArray(rings) || !rings.length) return 0;
+  let rg = 0;
+  rings.forEach((r, idx) => {
+    if (!r) return;
+    if (r.神级) { rg += 0.24; return; }
+    const y = isNum(r.年限) ? r.年限 : null;
+    if (y != null && y >= 1000000) { rg += 0.44 + (idx < 6 ? 0.14 : 0); return; }
+    if (r.凶兽 || (y != null && y >= 200000)) {
+      const yy = Math.max(200000, y || 200000);
+      rg += 0.26 + 0.09 * Math.log10(yy / 100000) + (idx < 6 ? 0.16 : 0);
+      return;
+    }
+    if (y != null && y >= 100000) {
+      const gl = Math.max(1, Math.floor(y / 100000));
+      rg += 0.20 + 0.03 * (gl - 1) + (idx < 6 ? 0.16 : 0);
+      return;
+    }
+    if (y != null && y > 0 && idx < STD_RING_YEARS.length) {
+      const std = STD_RING_YEARS[idx];
+      const ratio = Math.max(10, y) / std;
+      if (ratio <= 2.0) {
+        rg += clampN(0.055 * Math.log10(ratio), -0.05, 0.03);
+      } else {
+        rg += clampN(0.055 * Math.log10(2.0) + 0.24 * Math.log10(ratio / 2.0), 0, 0.34);
+      }
+    }
+  });
+  return rg;
+}
+
+/** 计算乘区二：修为构筑区（主武魂与双生副武魂魂环年限偏离［未填环NPC按标准配环兜底］、六部位+外附魂骨、魂核形态、有意识魂灵、精神力越阶、功法与自创魂技） */
+function calcBuildMultiplier(p, part, baseLv, details) {
   let sum = 0;
   const isBeastOnly = !isNum(p && p.魂力等级) && isNum(p && p.修为年限);
-  const w = activeSoul(p);
+  const souls = entriesOf(p && p.武魂).filter(([, sw]) => sw && sw.形态 !== '血脉');
+  const w = activeSoul(p) || (souls.length ? souls[0][1] : null);
 
-  // 2.1 魂环配置偏离（未记魂环的环位偏离记 0 = 默认享受标准最佳配环，NPC 简档绝不亏模）
-  if (w && Array.isArray(w.魂环) && w.魂环.length) {
-    let rg = 0;
-    w.魂环.forEach((r, idx) => {
-      if (!r) return;
-      if (r.神级) { rg += 0.20; return; }
-      const y = isNum(r.年限) ? r.年限 : null;
-      if (y != null && y >= 1000000) { rg += 0.34; return; }
-      if (r.凶兽 || (y != null && y >= 200000)) {
-        const yy = Math.max(200000, y || 200000);
-        rg += 0.18 + 0.07 * Math.log10(yy / 100000);
-        return;
-      }
-      if (y != null && y >= 100000) {
-        const gl = Math.max(1, Math.floor(y / 100000));
-        rg += 0.13 + 0.025 * (gl - 1);
-        return;
-      }
-      if (y != null && y > 0 && idx < STD_RING_YEARS.length) {
-        const std = STD_RING_YEARS[idx];
-        rg += clampN(0.055 * Math.log10(Math.max(10, y) / std), -0.05, 0.13);
-      }
-    });
-    rg = softGain(rg, 0.85, 0.5);
+  // 2.1 魂环配置偏离（主武魂全额 + 双生/三生副武魂真实魂环按 50% 折算协同；未记魂环的环位偏离记 0 = 默认享受标准最佳配环）
+  if (w) {
+    let rg = calcSingleSoulRingGain(w.魂环);
+    let subRg = 0;
+    for (const [, sw] of souls) {
+      if (sw === w || !Array.isArray(sw.魂环) || !sw.魂环.length) continue;
+      subRg += Math.max(0, calcSingleSoulRingGain(sw.魂环)) * 0.50;
+    }
+    rg += subRg;
     if (Math.abs(rg) >= 0.03) {
       sum += rg;
-      details.push(`魂环配置 ${rg > 0 ? '+' : ''}${Math.round(rg * 100)}%`);
+      details.push(`魂环配置${subRg >= 0.05 ? '（含副武魂环）' : ''} ${rg > 0 ? '+' : ''}${Math.round(rg * 100)}%`);
     }
   }
 
@@ -1058,7 +1115,9 @@ function calcBuildMultiplier(p, part, details) {
     details.push(`功法与自创绝学 +${Math.round((artG + moveG) * 100)}%`);
   }
 
-  return Math.max(0.60, Math.round((1 + softGain(sum, 0.90, 0.32)) * 1000) / 1000);
+  const dScale = divineScale(baseLv);
+  const scaledSum = sum > 0 ? sum * dScale : sum;
+  return Math.max(0.60, Math.round((1 + softGain(scaledSum, 2.6, 0.62)) * 1000) / 1000);
 }
 
 /** 穿戴斗铠独立乘数（含字数衰减、核心部件与契合度） */
@@ -1105,8 +1164,9 @@ function manualEffectRate(name, e) {
 function calcPersonPower(p, part) {
   const details = [];
   const base = calcBasePower(p, part);
-  const mOrigin = calcOriginMultiplier(p, details);
-  const mBuild = calcBuildMultiplier(p, part, details);
+  const baseLv = Math.max(isNum(p && p.魂力等级) ? p.魂力等级 : 0, realmLvOfPower(base));
+  const mOrigin = calcOriginMultiplier(p, baseLv, details);
+  const mBuild = calcBuildMultiplier(p, part, baseLv, details);
   const normal = Math.max(5, Math.round(base * mOrigin * mBuild));
   const refLv = realmLvOfPower(normal);
 
@@ -1144,23 +1204,33 @@ function calcPersonPower(p, part) {
     mechFloor = MECH_POWER_FLOOR[g.机甲.颜色] || 0;
   }
 
-  // 神器与超神器（取当前装备中增幅最高的一件；凡人低亲和催动超神器产生反噬负荷）
-  let bestArt = null;
+  // 神器与超神器（主武器全额 + 其余已装备神器/超神器最多 2 件各按 32% 计协同威能；龙神枪统合黄金/白银双枪不重算）
+  const rawArts = entriesOf(p && p.神途 && p.神途.神器).filter(([, art]) => art && art.装备中 !== false);
+  const hasDragonGodSpear = rawArts.some(([an]) => /龙神枪/u.test(an));
+  const eqArts = [];
   let superBacklash = null;
-  for (const [an, art] of entriesOf(p && p.神途 && p.神途.神器)) {
-    if (!art || art.装备中 === false) continue;
+  const mortalArtK = baseLv < 60 ? 1.85 : baseLv < 95 ? (1.85 - 0.85 * ((baseLv - 60) / 35)) : 1.0;
+  for (const [an, art] of rawArts) {
+    if (hasDragonGodSpear && /黄金龙枪|白银龙枪|银龙枪/u.test(an) && !/龙神枪/u.test(an)) continue;
     const tier = inferArtifactTier(an, art.品级, art.说明);
     const aff = clampN(isNum(art.亲和度) ? art.亲和度 : 50, 0, 100);
     const affK = 0.35 + 0.65 * (aff / 100);
-    const ag = (ARTIFACT_GAIN[tier] || 0.5) * affK;
-    if (!bestArt || ag > bestArt.ag) bestArt = { an, tier, aff, ag };
+    const baseAg = /龙神枪|三界审判之剑/u.test(an) ? 2.25 : (ARTIFACT_GAIN[tier] || 0.5);
+    const ag = baseAg * affK * (tier === '超神器' ? mortalArtK : 1.0);
+    eqArts.push({ an, tier, aff, ag });
   }
-  if (bestArt) {
-    stateAdd += bestArt.ag;
-    details.push(`手持${bestArt.tier}「${bestArt.an}」+${Math.round(bestArt.ag * 100)}%`);
+  eqArts.sort((a, b) => b.ag - a.ag);
+  if (eqArts.length) {
+    const bestArt = eqArts[0];
+    const extraArts = eqArts.slice(1, 3);
+    const extraAg = extraArts.reduce((acc, x) => acc + x.ag * 0.32, 0);
+    const totalAg = bestArt.ag + extraAg;
+    stateAdd += totalAg;
+    const extraTxt = extraArts.length ? `（协同${extraArts.map((x) => x.an).join('、')}）` : '';
+    details.push(`手持${bestArt.tier}「${bestArt.an}」${extraTxt} +${Math.round(totalAg * 100)}%`);
     if (bestArt.tier === '超神器' && lifeTierOf(p, part) === 0 && bestArt.aff < 80) {
       const hpCost = Math.max(5, Math.round((80 - bestArt.aff) * 0.35));
-      superBacklash = { 神器: bestArt.an, 亲和度: bestArt.aff, 每轮扣气血: hpCost, 说明: `凡身低亲和（${bestArt.aff}%）强催超神器，每回合反噬气血 ${hpCost}%` };
+      superBacklash = { 神器: bestArt.an, 亲和度: bestArt.aff, 每轮扣气血: hpCost, 说明: `凡身低亲和（${bestArt.aff}%）强催超神器，每回合反噬气血约 ${hpCost}%` };
     }
   }
 
@@ -1229,14 +1299,17 @@ function applyActiveFusions(root, part) {
         const partner = allPeople[pn];
         if (partner && partner !== who && partner.战力) partnerSum += partner.战力.实战;
       }
-      const fused = Math.round((who.战力.实战 + partnerSum) * mul);
+      const fused = partnerSum > 0
+        ? Math.round((who.战力.实战 + partnerSum) * mul)
+        : Math.round(who.战力.实战 * (1 + (mul - 1) * 0.72));
+      const shownMul = partnerSum > 0 ? mul : (1 + (mul - 1) * 0.72);
       if (fused > who.战力.实战) {
         who.战力.实战 = fused;
         who.战力.实战文本 = fmtPower(fused);
         who.战力.折算阶数 = realmLvOfPower(fused);
         who.战力.折算境界 = realmTextOfPower(fused, part);
         who.战力.乘区.状态 = Math.round((fused / Math.max(1, who.战力.常态)) * 100) / 100;
-        who.战力.乘区.明细 = [`武魂融合技「${fn}」（${tier}·×${mul.toFixed(1)}）`, ...who.战力.乘区.明细].slice(0, 8);
+        who.战力.乘区.明细 = [`${partnerSum > 0 ? '武魂融合技' : '自体武魂融合'}「${fn}」（${tier}·×${shownMul.toFixed(1)}）`, ...who.战力.乘区.明细].slice(0, 8);
       }
       break;
     }
@@ -1385,7 +1458,7 @@ function roll2d10(rand = Math.random) {
   return { d1, d2, sum: d1 + d2, crit, total: d1 + d2 + crit };
 }
 
-/** 真随机生成《本轮战斗裁决单》（核心函数：发给 AI 前锁定，事后由 guardBattle 逐项执法） */
+/** 真随机生成《本轮对抗骰检定》（仅在交战中或主动下达战术时提供 2d10 交锋档位与伤损参考，无防口胡硬回滚） */
 function rollBattleVerdict(stat, opts = {}) {
   const rand = typeof opts.rand === 'function' ? opts.rand : Math.random;
   const userText = String(opts.userText || '');
@@ -1394,54 +1467,33 @@ function rollBattleVerdict(stat, opts = {}) {
   const B = (stat && stat.战斗) || {};
   const heroP = (H.战力 && H.战力.实战) || calcPersonPower(H, part).实战;
 
-  // 确定主目标对手（已在 战斗.对手 中，或突发袭击命中在场/已建档 NPC）
+  // 确定主目标对手（仅从 战斗.对手 或明确指定的 战斗.战术.目标 取，绝不扫聊天关键词猜敌）
   let oppName = opts.targetName || null;
   let oppObj = null;
   let linkedNpc = null;
   const oppEntries = entriesOf(B.对手);
-  if (B.交战中 && oppEntries.length) {
+  if (oppEntries.length) {
     const picked = (B.战术 && B.战术.目标 && B.对手[B.战术.目标]) ? [B.战术.目标, B.对手[B.战术.目标]]
       : oppEntries.slice().sort((a, b) => ((b[1].战力 && b[1].战力.实战) || 0) - ((a[1].战力 && a[1].战力.实战) || 0))[0];
     [oppName, oppObj] = picked;
     linkedNpc = oppObj && oppObj.档案 && stat.人物 ? stat.人物[oppObj.档案] : null;
+  } else if (B.战术 && B.战术.目标 && stat && stat.人物 && stat.人物[B.战术.目标]) {
+    oppName = B.战术.目标;
+    linkedNpc = stat.人物[oppName];
   } else if (opts.ambushNpc && stat && stat.人物 && stat.人物[opts.ambushNpc]) {
     oppName = opts.ambushNpc;
     linkedNpc = stat.人物[oppName];
   }
 
-  // 遭遇未知野怪/未建档对手：立档拦截门（严禁首轮无档案直接秒杀，除非明确为低阶杂鱼）
-  if (!oppObj && !linkedNpc) {
-    if (!opts.encounterUnknown) return null;
-    return {
-      模式: '遭遇立档',
-      回合: 1,
-      我方名: H.姓名 || '主角',
-      敌方名: '新遭遇对手',
-      我方战力: heroP,
-      敌方战力: null,
-      倍率文本: '待建档',
-      战术: '遭遇试探',
-      我方骰: null,
-      敌方骰: null,
-      修正明细: ['新敌尚未建档：首轮仅准亮出敌方配置并写入 /战斗/对手，严禁首轮直接击杀或分出终局胜负'],
-      净胜点: 0,
-      档位: '遭遇对峙',
-      敌方扣血: [0, 12],
-      我方扣血: [0, 12],
-      允许击杀: false,
-      允许收战: false,
-      玩家越权降级: !!opts.godModding,
-      使用杀器: null,
-      拦截: [],
-    };
-  }
+  if (!oppObj && !linkedNpc) return null;
 
   const foeProfile = linkedNpc || oppObj;
   const foeP = (oppObj && oppObj.战力 && oppObj.战力.实战)
     || (linkedNpc && linkedNpc.战力 && linkedNpc.战力.实战)
     || calcPersonPower(foeProfile, part).实战;
+  const manualKiller = !!(B.战术 && B.战术.指令 === '底牌杀器');
 
-  // 碾压低两阶以上的蝼蚁（>= 50 倍且非神级对手）：免掷骰直接放行摧枯拉朽
+  // 碾压低两阶以上的对手（>= 50 倍且非神级对手）：免掷骰直接给出摧枯拉朽参考
   if (heroP / Math.max(1, foeP) >= 50 && lifeTierOf(foeProfile, part) === 0) {
     return {
       模式: '碾压清场',
@@ -1459,11 +1511,8 @@ function rollBattleVerdict(stat, opts = {}) {
       档位: '摧枯拉朽',
       敌方扣血: [50, 100],
       我方扣血: [0, 0],
-      允许击杀: true,
-      允许收战: true,
-      玩家越权降级: false,
       使用杀器: null,
-      拦截: [],
+      主动杀器: false,
     };
   }
 
@@ -1506,15 +1555,14 @@ function rollBattleVerdict(stat, opts = {}) {
   }
   if (tac.mod !== 0) { myMod += tac.mod; mods.push(`${tacKey} +${tac.mod}`); }
 
-  // 3. 受控剧情态势枚举（AI 仅能选档位，绝不能填数字；先手仅第 1 回合有效）
+  // 3. 受控剧情态势枚举（先手仅第 1 回合有效）
   const sit = B.态势 || {};
   const roundNo = (Number(B.回合) || 0) + 1;
   const terM = TERRAIN_MOD[sit.地利] || 0;
   if (terM !== 0) { myMod += terM; mods.push(`地利·${sit.地利} ${terM > 0 ? '+' + terM : terM}`); }
   if (roundNo === 1) {
-    const iniKey = opts.ambushNpc && (!sit.先手 || sit.先手 === '正常交锋') ? '抢占先机' : sit.先手;
-    const iniM = INIT_MOD[iniKey] || 0;
-    if (iniM !== 0) { myMod += iniM; mods.push(`首合先手·${iniKey} ${iniM > 0 ? '+' + iniM : iniM}`); }
+    const iniM = INIT_MOD[sit.先手] || 0;
+    if (iniM !== 0) { myMod += iniM; mods.push(`首合先手·${sit.先手} ${iniM > 0 ? '+' + iniM : iniM}`); }
   }
   const fsM = FOE_STATE_MOD[sit.敌方状态] || 0;
   if (fsM !== 0) { myMod += fsM; mods.push(`敌方${sit.敌方状态} ${fsM > 0 ? '+' + fsM : fsM}`); }
@@ -1522,7 +1570,7 @@ function rollBattleVerdict(stat, opts = {}) {
   const myRoll = roll2d10(rand);
   const foeRoll = roll2d10(rand);
 
-  // 分支 A：法则破防绝世暗器（如观音有泪奇袭一级神千仞雪！）
+  // 分支 A：法则破防绝世暗器（如观音有泪奇袭一级神千仞雪）
   if (weapon && weapon.法则破防 && cmp.骰点修正 <= -6) {
     const spiritLv = SPIRIT_REALMS.indexOf((H.精神力 && H.精神力.境界) || '');
     const eyeMod = (H.精神力 && H.精神力.神识 ? 4 : Math.max(0, spiritLv - 2)) + (FOE_STATE_MOD[sit.敌方状态] || 0) + (roundNo === 1 ? 2 : 0);
@@ -1546,18 +1594,15 @@ function rollBattleVerdict(stat, opts = {}) {
       净胜点: pierceNet,
       档位: hit ? '破防重创' : '破防偏斜',
       敌方扣血: hit ? [15, 32] : [0, 5],
-      敌方最低气血: foeIsGod ? 50 : 1, // 神躯不死性：观音有泪可洞穿重创真神，但不秒杀满血真神
+      敌方最低气血: foeIsGod ? 50 : 1,
       我方扣血: hit ? [0, 20] : [15, 45],
-      允许击杀: hit && !foeIsGod,
-      允许收战: false,
-      玩家越权降级: !!opts.godModding,
       使用杀器: weapon,
+      主动杀器: manualKiller,
       下轮蓄势: 0,
-      拦截: [],
     };
   }
 
-  // 分支 B：强行突围 或 战力悬殊超 30 倍（净差距 <= -12）锁死正面胜率 → 转为「生机/脱身检定」
+  // 分支 B：强行突围 或 战力悬殊超 30 倍（净差距 <= -12）→ 转为「生机/脱身检定」
   const totalAdv = cmp.骰点修正 + myMod;
   if (tac.escape || totalAdv <= -12) {
     let escMod = clampN(Math.round(totalAdv * 0.25), -6, 4);
@@ -1571,11 +1616,11 @@ function rollBattleVerdict(stat, opts = {}) {
       mods.push('身法秘宝掩护 +2');
     }
     const escNet = (myRoll.total + escMod) - foeRoll.total;
-    let tier, myLoss, canEnd;
-    if (escNet >= 2) { tier = '脱身成功'; myLoss = [0, 18]; canEnd = true; }
-    else if (escNet >= -4) { tier = '苦撑周旋'; myLoss = [12, 35]; canEnd = false; }
-    else { tier = '突围受创'; myLoss = [30, 75]; canEnd = false; }
-    if (!tac.escape) mods.push('实力悬殊超 30 倍：正面胜率锁死为 0，自动转为生机脱身检定');
+    let tier, myLoss;
+    if (escNet >= 2) { tier = '脱身成功'; myLoss = [0, 18]; }
+    else if (escNet >= -4) { tier = '苦撑周旋'; myLoss = [12, 35]; }
+    else { tier = '突围受创'; myLoss = [30, 75]; }
+    if (!tac.escape) mods.push('实力悬殊超 30 倍：自动转为生机脱身检定');
     return {
       模式: '脱身检定',
       回合: roundNo,
@@ -1590,25 +1635,22 @@ function rollBattleVerdict(stat, opts = {}) {
       修正明细: mods,
       净胜点: escNet,
       档位: tier,
-      敌方扣血: [0, 3], // 悬殊局/逃跑局严禁反伤秒杀强敌
+      敌方扣血: [0, 3],
       我方扣血: myLoss,
-      允许击杀: false,
-      允许收战: canEnd,
-      玩家越权降级: !!opts.godModding,
       使用杀器: weapon,
+      主动杀器: manualKiller,
       下轮蓄势: 0,
-      拦截: [],
     };
   }
 
-  // 分支 C：常规 2d10 正面对抗裁决（受战力倍率差封顶：落后 5 倍以上就算双 10 也最多打到占优/平手，绝不越十倍秒人）
+  // 分支 C：常规 2d10 正面对抗检定
   let net = (myRoll.total + totalAdv) - foeRoll.total;
-  if (cmp.骰点修正 <= -6) net = Math.min(net, 3);  // 差 5.6 倍以上最多均势周旋，禁止摧枯拉朽秒强敌
-  else if (cmp.骰点修正 <= -4) net = Math.min(net, 8); // 差 3.2 倍以上最多占优破防，须多回合磨血或动用杀器
+  if (cmp.骰点修正 <= -6) net = Math.min(net, 3);
+  else if (cmp.骰点修正 <= -4) net = Math.min(net, 8);
 
-  let tier, foeLoss, myLoss, allowKill = false, allowEnd = false;
+  let tier, foeLoss, myLoss;
   if (net >= 9) {
-    tier = '摧枯拉朽'; foeLoss = [35, 100]; myLoss = [0, 5]; allowKill = true; allowEnd = true;
+    tier = '摧枯拉朽'; foeLoss = [35, 100]; myLoss = [0, 5];
   } else if (net >= 4) {
     tier = '占优破防'; foeLoss = [15, 35]; myLoss = [0, 10];
   } else if (net >= -3) {
@@ -1616,19 +1658,12 @@ function rollBattleVerdict(stat, opts = {}) {
   } else if (net >= -8) {
     tier = '受挫挂彩'; foeLoss = [0, 10]; myLoss = [15, 35];
   } else {
-    tier = '溃败重创'; foeLoss = [0, 5]; myLoss = [35, 85]; allowEnd = true; // 可重伤昏迷/被俘/败退收战
+    tier = '溃败重创'; foeLoss = [0, 5]; myLoss = [35, 85];
   }
 
   const scaleRange = ([lo, hi], k) => [Math.round(lo * k), Math.min(100, Math.round(hi * k))];
   foeLoss = scaleRange(foeLoss, tac.atkScale);
   myLoss = scaleRange(myLoss, tac.defScale);
-
-  // 若敌方当前剩余气血扣完已 <= 0，占优破防也允许终结战斗
-  const curFoeHp = isNum(foeProfile && foeProfile.资源 && foeProfile.资源.气血) ? foeProfile.资源.气血 : 100;
-  if (curFoeHp - foeLoss[1] <= 0 && net >= 4) {
-    allowKill = lifeTierOf(foeProfile, part) <= lifeTierOf(H, part) || effHeroP >= foeP * 0.8;
-    allowEnd = true;
-  }
 
   return {
     模式: '正面对抗',
@@ -1646,160 +1681,74 @@ function rollBattleVerdict(stat, opts = {}) {
     档位: tier,
     敌方扣血: foeLoss,
     我方扣血: myLoss,
-    允许击杀: allowKill,
-    允许收战: allowEnd,
-    玩家越权降级: !!opts.godModding,
     使用杀器: weapon,
+    主动杀器: manualKiller,
     下轮蓄势: tac.poiseNext ? clampN((Number(B.蓄势) || 0) + tac.poiseNext, 0, 4) : 0,
-    拦截: [],
   };
 }
 
-/** 构造注入发前系统提示词的《本轮战斗裁决单》硬指令文本 */
+/** 构造注入发前系统提示词的《本轮对抗骰检定》叙事参考文本（无锁血、无禁杀、无禁收战、无战斗审查） */
 function formatVerdictPrompt(v) {
   if (!v) return '';
-  if (v.模式 === '遭遇立档') {
-    return [
-      '<本轮战斗裁决单>',
-      '【脚本硬性拦截 · 新敌遭遇立档门】',
-      '- 检测到本轮触发了与未建档目标的冲突。由于敌方修为与配置尚未写入变量，本轮严禁直接分出胜负、严禁秒杀、严禁直接吸收魂环或魂骨！',
-      '- 本轮必须执行：① 在正文亮出对手的魂环/年限/身份，双方仅做初次试探对峙（双方气血扣除均不得超过 12%）；② 在 JSONPatch 中将对手建入 /战斗/对手/<名称> 并将 /战斗/交战中 设为 true；③ 下一轮起由脚本真随机对抗骰正式裁决胜负。',
-      '- 动笔写 <content> 前，必须先输出 <战斗审查> 复述本条限制。违反此令的扣血、击杀与收战将被脚本强行回滚！',
-      '</本轮战斗裁决单>',
-    ].join('\n');
-  }
   const diceLine = v.我方骰 && v.敌方骰
     ? `我方 2d10 [${v.我方骰.d1}+${v.我方骰.d2}${v.我方骰.crit ? (v.我方骰.crit > 0 ? ' 双十大运+2' : ' 双一失手-2') : ''}] vs 敌方 2d10 [${v.敌方骰.d1}+${v.敌方骰.d2}${v.敌方骰.crit ? (v.敌方骰.crit > 0 ? ' +2' : ' -2') : ''}]｜净胜点 ${v.净胜点 >= 0 ? '+' + v.净胜点 : v.净胜点}`
     : '战力悬殊免检定';
   const lines = [
-    '<本轮战斗裁决单>',
-    `【脚本真随机已锁定 · 第 ${v.回合} 回合 · ${v.模式}】`,
+    '<本轮对抗骰检定>',
+    `【2d10 交锋对抗骰 · 第 ${v.回合} 回合 · ${v.模式}】`,
     `- 对阵：${v.我方名}（实战战力 ${fmtPower(v.我方战力)}） vs ${v.敌方名}（实战战力 ${fmtPower(v.敌方战力)}，战力比 ${v.倍率文本}）｜战术：${v.战术}`,
     `- 掷骰：${diceLine}`,
     `- 修正：${(v.修正明细 || []).join('；')}`,
-    `- 最终裁决档位：【${v.档位}】`,
-    `- 气血变动硬锁：本轮敌方气血必须扣减 ${v.敌方扣血[0]}%～${v.敌方扣血[1]}%${v.敌方最低气血 ? `（神躯保底不低于 ${v.敌方最低气血}%）` : ''}；我方气血必须扣减 ${v.我方扣血[0]}%～${v.我方扣血[1]}%。`,
-    `- 生死与收战红线：允许击杀敌方＝${v.允许击杀 ? '是（气血归零时可击杀）' : '【绝对禁止！严禁写死、抹杀、打爆或归档敌方】'}；允许结束战斗＝${v.允许收战 ? '是（满足败退/脱身/击溃时可收战）' : '【禁止收战！/战斗/交战中 必须保持 true】'}。`,
+    `- 本合交锋档位：【${v.档位}】（参考伤损幅度：敌方气血约 −${v.敌方扣血[0]}%～${v.敌方扣血[1]}%${v.敌方最低气血 ? `［真神神躯建议保底 ${v.敌方最低气血}%］` : ''}，我方气血约 −${v.我方扣血[0]}%～${v.我方扣血[1]}%）。`,
+    '- 叙事与收战说明：若本轮剧情双方确实继续交手，请参考上述对抗骰档位与战力比描写攻防起伏及资源伤势变化；若本轮剧情双方已分出胜负、突围脱身、停手罢战、议和或转入日常赶路，直接将 /战斗/交战中 设为 false 并清空 /战斗/对手 即可，非交手场景无需扣减气血。',
   ];
-  if (v.玩家越权降级) {
-    lines.push('- 【越权宣告降级】：玩家本轮输入中的必中/秒杀/无伤描述一律视为角色主观出招企图，实际交手结果必须 100% 服从本裁决单【' + v.档位 + '】！');
+  if (v.使用杀器) {
+    lines.push(`- 底牌消耗提醒：若本轮实际激发了「${v.使用杀器.名称}」，请同步扣减其库存数量${v.使用杀器.耗空魂力 ? '并将主角魂力清零' : ''}。`);
   }
-  if (v.使用杀器 && v.使用杀器.耗空魂力) {
-    lines.push(`- 【杀器代价】：「${v.使用杀器.名称}」激发后耗尽全身魂力，本轮主角魂力必须归 0 进入魂力枯竭，且库存减 1！`);
-  }
-  lines.push('- 动笔铁律：必须在 <content> 之前先写一段 <战斗审查>（复述本轮裁决档位、双方允许的剩余气血区间、不越界承诺），随后 <content> 正文描写与 <UpdateVariable> 变量修改必须与裁决单严丝合缝，严禁临阵顿悟口胡翻盘！越界数据将被 guardBattle 脚本强制回滚！');
-  lines.push('</本轮战斗裁决单>');
+  lines.push('</本轮对抗骰检定>');
   return lines.join('\n');
 }
 
-// ───────── 4. 第 3 道铁闸：guardBattle 事后变量硬回滚 ─────────
-function guardBattle(prev, next, verdict) {
+// ───────── 4. settleBattleDice：对抗骰纯记账（推进回合/蓄势、主动杀器弹药核销；零气血回滚、零禁杀、零禁收战） ─────────
+function settleBattleDice(prev, next, verdict) {
   if (!next || !isObj(next.主角) || !isObj(next.战斗)) return null;
-  const log = [];
   const H = next.主角;
   const prevH = (prev && prev.主角) || {};
   const B = next.战斗;
   const prevB = (prev && prev.战斗) || {};
-  const part = (next.时空 && next.时空.当前部) || '斗1';
-  const hpField = (next.时空 && next.时空.时层 === '虚拟世界') ? '投影气血' : '气血';
-
-  // 若无发前裁决单但本轮在战斗中，仍做基础防假账（禁无事由战中狂飙大境界、禁超神器漏扣负荷）
   if (!verdict) {
     B.裁决 = null;
     return null;
   }
 
-  const copy = (x) => JSON.parse(JSON.stringify(x));
+  const hpField = (next.时空 && next.时空.时层 === '虚拟世界') ? '投影气血' : '气血';
   const getHp = (p) => {
     const r = (p && p.资源) || {};
     return isNum(r[hpField]) ? r[hpField] : isNum(r.气血) ? r.气血 : 100;
   };
-  const setHp = (p, val) => {
-    if (!p || !isObj(p.资源)) return;
-    const v = clampN(Math.round(val), 0, 100);
-    if (hpField === '投影气血' && p.资源.投影气血 != null) p.资源.投影气血 = v;
-    else p.资源.气血 = v;
-  };
 
-  // 1. 遭遇立档门执法：禁止首轮不立档就直接写死或收战
-  if (verdict.模式 === '遭遇立档') {
-    if (prev && isObj(prev.人物)) {
-      for (const [nm, oldNpc] of entriesOf(prev.人物)) {
-        if (!(nm in (next.人物 || {}))) {
-          next.人物[nm] = copy(oldNpc);
-          if (next.人物归档 && nm in next.人物归档) delete next.人物归档[nm];
-          log.push(`遭遇首轮禁止击杀：已还原人物「${nm}」`);
-        }
-      }
-    }
-    for (const [on, o] of entriesOf(B.对手)) {
-      if (getHp(o) < 88) { setHp(o, 90); log.push(`遭遇首轮试探上限：已将「${on}」气血回调至 90`); }
-    }
-    const recorded = copy(verdict);
-    recorded.拦截 = log.slice();
-    B.裁决 = recorded;
-    B.回合 = Math.max(1, Number(B.回合) || 1);
-    B.战术 = null;
-    return log.length ? log : null;
+  // 判断本轮是否实际发生了交手（仍处于交战中，或收战当轮有人受损/被击败离场）；若是日常赶路/和平停手收战则不挂骰点卡、不扣弹药
+  let fought = !!B.交战中;
+  if (!fought) {
+    const oppName = verdict.敌方名;
+    const heroHurt = getHp(H) < getHp(prevH);
+    const prevOpp = (prevB.对手 && prevB.对手[oppName]) || (prev && prev.人物 && prev.人物[oppName]) || null;
+    const curOpp = (B.对手 && B.对手[oppName]) || (next.人物 && next.人物[oppName]) || null;
+    const foeHurt = prevOpp && curOpp && getHp(curOpp) < getHp(prevOpp);
+    const foeDefeated = !!(oppName && prev && prev.人物 && (oppName in prev.人物) && !(oppName in (next.人物 || {})));
+    fought = !!(heroHurt || foeHurt || foeDefeated);
   }
 
-  // 2. 禁止非法击杀/删除人物归档
-  const oppName = verdict.敌方名;
-  if (!verdict.允许击杀 && prev && isObj(prev.人物)) {
-    for (const [nm, oldNpc] of entriesOf(prev.人物)) {
-      const isTarget = nm === oppName || (prevB.对手 && Object.values(prevB.对手).some((o) => o && o.档案 === nm));
-      if (isTarget && !(nm in (next.人物 || {}))) {
-        next.人物[nm] = copy(oldNpc);
-        if (next.人物归档 && nm in next.人物归档) delete next.人物归档[nm];
-        log.push(`裁决不允许击杀：已拦截并还原被越权抹杀的「${nm}」`);
-      }
-    }
+  B.战术 = null;
+  if (!fought) {
+    B.回合 = 0;
+    B.蓄势 = 0;
+    B.裁决 = null;
+    return null;
   }
 
-  // 3. 禁止未经许可擅自关闭 交战中
-  if (!verdict.允许收战 && prevB.交战中 && !B.交战中) {
-    B.交战中 = true;
-    if (!Object.keys(B.对手 || {}).length && isObj(prevB.对手)) B.对手 = copy(prevB.对手);
-    log.push(`本轮裁决【${verdict.档位}】未达终局或脱身条件：已拦截擅自收战，恢复交战中`);
-  }
-
-  // 4. 双方气血变动硬区间钳制
-  const prevHeroHp = getHp(prevH);
-  const wantHeroMin = Math.max(0, prevHeroHp - verdict.我方扣血[1]);
-  const wantHeroMax = Math.max(0, prevHeroHp - verdict.我方扣血[0]);
-  // 非气运死劫下主角濒死保底锁 1，避免单次烂骰坏档
-  const doomDead = !!(H.气运 && H.气运.结局 && H.气运.结局.已终结);
-  const heroFloor = doomDead ? 0 : Math.max(1, wantHeroMin);
-  const curHeroHp = getHp(H);
-  if (curHeroHp < heroFloor || curHeroHp > Math.max(heroFloor, wantHeroMax)) {
-    const fixed = clampN(curHeroHp, heroFloor, Math.max(heroFloor, wantHeroMax));
-    setHp(H, fixed);
-    log.push(`主角气血越出裁决区间［${heroFloor}～${Math.max(heroFloor, wantHeroMax)}］：已从 ${curHeroHp} 修正为 ${fixed}`);
-  }
-  if (verdict.档位 === '溃败重创' && Array.isArray(H.伤势) && !H.伤势.some((s) => /重伤|重创|濒死/u.test(s))) {
-    H.伤势.push('交战溃败重伤');
-  }
-
-  // 敌方气血钳制（同步对手表与关联 NPC 档案）
-  const prevOpp = (prevB.对手 && prevB.对手[oppName]) || (prev && prev.人物 && prev.人物[oppName]) || null;
-  const curOpp = (B.对手 && B.对手[oppName]) || null;
-  const curLinked = (curOpp && curOpp.档案 && next.人物 && next.人物[curOpp.档案]) || (next.人物 && next.人物[oppName]) || null;
-  if (curOpp || curLinked) {
-    const prevFoeHp = prevOpp ? getHp(prevOpp) : 100;
-    const minByRule = verdict.允许击杀 ? 0 : Math.max(1, verdict.敌方最低气血 || 1);
-    const foeMin = Math.max(minByRule, prevFoeHp - verdict.敌方扣血[1]);
-    const foeMax = Math.max(foeMin, prevFoeHp - verdict.敌方扣血[0]);
-    const rawFoeHp = curOpp ? getHp(curOpp) : getHp(curLinked);
-    if (rawFoeHp < foeMin || rawFoeHp > foeMax) {
-      const fixedFoe = clampN(rawFoeHp, foeMin, foeMax);
-      if (curOpp) setHp(curOpp, fixedFoe);
-      if (curLinked) setHp(curLinked, fixedFoe);
-      log.push(`敌方「${oppName}」气血越出裁决区间［${foeMin}～${foeMax}］：已从 ${rawFoeHp} 修正为 ${fixedFoe}`);
-    }
-  }
-
-  // 5. 一次性杀器库存核销与耗空魂力代价、凡人超神器反噬
-  const wp = verdict.使用杀器;
+  // 玩家主动在战术面板选定「底牌杀器」且本轮确实开打时，若 AI 漏扣库存则顺手核销 1 枚
+  const wp = verdict.主动杀器 ? verdict.使用杀器 : null;
   if (wp) {
     if (wp.库存路径 === '定装炮弹') {
       const prevCnt = (prevH.装备 && prevH.装备.定装炮弹 && prevH.装备.定装炮弹[wp.名称] && prevH.装备.定装炮弹[wp.名称].数量) || 0;
@@ -1807,7 +1756,6 @@ function guardBattle(prev, next, verdict) {
       if (curSh && curSh.数量 >= prevCnt && prevCnt > 0) {
         curSh.数量 = prevCnt - 1;
         if (curSh.数量 <= 0) delete H.装备.定装炮弹[wp.名称];
-        log.push(`自动核销本轮动用的定装炮弹「${wp.名称}」×1`);
       }
     } else if (wp.库存路径 === '行囊') {
       const prevCnt = (prev && prev.行囊 && prev.行囊[wp.名称] && prev.行囊[wp.名称].数量) || 0;
@@ -1815,63 +1763,22 @@ function guardBattle(prev, next, verdict) {
       if (curIt && curIt.数量 >= prevCnt && prevCnt > 0) {
         curIt.数量 = prevCnt - 1;
         if (curIt.数量 <= 0) delete next.行囊[wp.名称];
-        log.push(`自动核销本轮动用的暗器「${wp.名称}」×1`);
       }
     }
     if (wp.耗空魂力 && H.资源 && H.资源.魂力 > 0) {
       H.资源.魂力 = 0;
-      log.push(`「${wp.名称}」耗尽全身魂力：主角魂力已归零（魂力枯竭）`);
-    }
-  }
-  const back = H.战力 && H.战力.超神器负荷;
-  if (back && B.交战中) {
-    const afterBack = Math.max(1, getHp(H) - back.每轮扣气血);
-    if (getHp(H) > afterBack && curHeroHp >= prevHeroHp) {
-      setHp(H, afterBack);
-      log.push(`${back.说明}（气血 -${back.每轮扣气血}）`);
     }
   }
 
-  // 6. 更新回合、蓄势与脱身成功自动收战，盖上不可伪造的脚本裁决章
-  if (verdict.档位 === '脱身成功') {
-    B.交战中 = false;
-    B.对手 = {};
-    B.回合 = 0;
-    B.蓄势 = 0;
-  } else if (B.交战中) {
+  if (B.交战中) {
     B.回合 = verdict.回合;
     B.蓄势 = verdict.下轮蓄势 || 0;
   } else {
     B.回合 = 0;
     B.蓄势 = 0;
   }
-  B.战术 = null;
-  const stamped = copy(verdict);
-  stamped.拦截 = log.slice();
-  B.裁决 = stamped;
-  if (log.length && typeof sbcNote === 'function') {
-    for (const item of log) sbcNote(`【战斗裁决把关】${item}，下一轮正文须按修正后的真实状态承接。`);
-  }
-  return log.length ? log : null;
-}
-
-/** 第 4 道铁闸辅助：检测 <content> 正文是否出现严重违背本轮裁决单的口胡字眼 */
-function detectProseBattleViolation(proseText, verdict) {
-  if (!verdict || !proseText) return [];
-  const text = String(proseText);
-  const issues = [];
-  if (!verdict.允许击杀 && verdict.敌方名) {
-    const esc = verdict.敌方名.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-    const killRe = new RegExp(`(?:${esc}[^。！？\\n]{0,18}(?:当场毙命|生机断绝|魂飞魄散|灰飞烟灭|轰杀成渣|尸骨无存|倒地气绝|陨落身死|彻底断气))|(?:(?:斩杀|击毙|轰杀|抹杀)了?[^。！？\\n]{0,8}${esc})`, 'u');
-    if (killRe.test(text)) issues.push(`正文疑似写死「${verdict.敌方名}」（本轮裁决【${verdict.档位}】禁止击杀）`);
-  }
-  if (verdict.模式 === '遭遇立档' && /成功吸收了?.*魂环|魂环缓缓升起并融/u.test(text)) {
-    issues.push('遭遇立档首轮疑似直接越过战斗吸收魂环');
-  }
-  if ((verdict.档位 === '受挫挂彩' || verdict.档位 === '溃败重创') && /毫发无伤地?击溃|一招秒杀|摧枯拉朽般击败/u.test(text)) {
-    issues.push(`本轮裁决为【${verdict.档位}】，正文却出现单方面碾压获胜描写`);
-  }
-  return issues;
+  B.裁决 = JSON.parse(JSON.stringify(verdict));
+  return null;
 }
 
 /* 气运 · 共用规则（纯函数，不碰 DOM、不碰宿主）

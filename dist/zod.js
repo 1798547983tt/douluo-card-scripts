@@ -1,4 +1,4 @@
-// 斗罗远程正文 zod.js 3.0.2
+// 斗罗远程正文 zod.js 3.1.0
 // 斗罗ZOD：由 源码/build.py 生成，勿手改。源码见 源码/共用/规则.js、源码/共用/宗门血脉.js、源码/共用/修行簿.js、源码/zod/。
 import { registerMvuSchema } from "https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource/dist/util/mvu_zod.js";
 
@@ -568,9 +568,9 @@ function parseWalletHint(text, part) {
   return null;
 }
 
-/* 斗罗变量 · 3.0.0 全维度综合战力与 2d10 对抗骰裁决引擎（纯函数，不碰 DOM / z / 宿主）
- * 依赖（同一作用域）：共用/规则.js；宗门血脉加载后可读 bloodTier / BLOOD_TIERS。
- * 设计依据：ADR 0016（废除等效等级，改用全维度乘算战力、2d10 对抗骰与四闸防口胡裁决）。
+/* 斗罗变量 · 3.1.0 全维度综合战力与真战斗 2d10 对抗骰引擎（纯函数，不碰 DOM / z / 宿主）
+ * 依赖（同一作用域）：共用/规则.js；宗门血脉加载后可读 bloodTier / bloodLine / BLOOD_TIERS。
+ * 设计依据：ADR 0016、ADR 0018（全维度乘算战力、五槽同源统合血脉、凡神平滑收敛与纯交战 2d10 对抗骰参考）。
  */
 
 // ───────── 1. 基准修为战力标尺与双向折算 ─────────
@@ -713,19 +713,35 @@ function beastBasePower(years, fierce) {
   return Math.round(logLogInterp(BEAST_POWER_PTS, years));
 }
 
-// ───────── 2. 三大乘区全维度战力拆解 ─────────
-// 温和递减压缩：防止单一子项叠到离谱，同时不设死板硬上限
+// ───────── 2. 三大乘区全维度战力拆解与凡神平滑收敛 ─────────
+// 温和递减压缩：防止极端叠加失控，同时保留高配神脉断层优势
 function softGain(x, knee = 0.8, tail = 0.45) {
   if (!isNum(x) || x <= 0) return x || 0;
   return x <= knee ? x : knee + (x - knee) * tail;
 }
 
+// 凡神平滑收敛：凡间中低阶（≤75级）神脉与越限魂环全额释放跨大阶潜力；高阶凡俗至百级神阶后基准已内含神躯与神环质变，超额配置增幅平滑收窄防破神王线
+function divineScale(lv) {
+  if (!isNum(lv) || lv <= 75) return 1.0;
+  if (lv <= 95) return 1.0 - 0.35 * ((lv - 75) / 20);
+  if (lv <= 100) return 0.65 - 0.41 * ((lv - 95) / 5);
+  if (lv <= 120) return 0.24 - 0.08 * ((lv - 100) / 20);
+  return 0.14;
+}
+
 const SOUL_QUALITY_GAIN = Object.freeze({
-  废: -0.30, 普通: 0, 优秀: 0.12, 顶级: 0.28, 神级: 0.65, 超神级: 1.20,
+  废: -0.30, 普通: 0, 优秀: 0.12, 顶级: 0.30, 神级: 0.80, 超神级: 1.65,
 });
 const BLOOD_TIER_GAIN = Object.freeze({
-  凡血: 0.04, 灵血: 0.10, 真灵: 0.22, 帝皇: 0.42, 至尊: 0.72, 太初: 1.25,
+  凡血: 0.06, 灵血: 0.14, 真灵: 0.35, 帝皇: 1.05, 至尊: 3.10, 太初: 5.20,
 });
+// 血脉气血魂环阶梯威能（如金龙王十八封每两封一环：前4环各+12%，5-7环各+20%，8-9环各+28%）
+function calcBloodRingGain(count) {
+  let g = 0;
+  const n = clampN(Math.round(count || 0), 0, 10);
+  for (let i = 1; i <= n; i += 1) g += i <= 4 ? 0.12 : i <= 7 ? 0.20 : 0.28;
+  return Math.min(2.0, g);
+}
 // 魂兽本体基准已含自身年限对应的常规血脉，仅超出年限预期的上位血脉计额外本源增幅
 function beastExpectedBloodGain(years, fierce) {
   if (!isNum(years) || years <= 0) return 0;
@@ -733,7 +749,7 @@ function beastExpectedBloodGain(years, fierce) {
   if (fierce || years >= 200000) return 0.35;
   if (years >= 100000) return 0.22;
   if (years >= 10000) return 0.10;
-  return 0.04;
+  return 0.05;
 }
 
 const LUCK_COMBAT_RE = /战力|交战|对敌|杀伐|破防|攻伐|强攻|暴击|锋芒|霸体|不败|越阶|越级|死战|血战|神威|剑意|枪意|拳意|锤意|无敌|护体|减伤|压制对手/u;
@@ -756,7 +772,7 @@ const ARMOR_MUL_PTS = Object.freeze({
 });
 
 const MECH_POWER_FLOOR = Object.freeze({ 白: 300, 黄: 3500, 紫: 25000, 黑: 250000, 红: 2500000 });
-const ARTIFACT_SUPER_RE = /海神三叉戟|三叉戟|修罗剑|修罗魔剑|修罗血剑|黄金龙枪|白银龙枪|银龙枪|天圣裂渊戟|龙神核心|龙神之心|永恒之眼|三界审判之剑|混沌之剑|恨地无环|审判天平|超神器/u;
+const ARTIFACT_SUPER_RE = /龙神枪|龙神战甲|升龙柱|海神三叉戟|三叉戟|修罗剑|修罗魔剑|修罗血剑|黄金龙枪|白银龙枪|银龙枪|天圣裂渊戟|龙神核心|龙神之心|永恒之眼|三界审判之剑|混沌之剑|恨地无环|审判天平|超神器/u;
 const ARTIFACT_HALF_RE = /半神器|伪神器|神器雏形|残片|仿品/u;
 const ARTIFACT_GAIN = Object.freeze({ 半神器: 0.25, 神器: 0.75, 超神器: 1.85 });
 
@@ -841,60 +857,79 @@ function calcBasePower(p, part) {
   return Math.max(8, Math.round(base));
 }
 
-/** 计算乘区一：天赋本源区（武魂品质、双生三生底蕴、血脉品阶×浓度×觉醒、战斗气运词条） */
-function calcOriginMultiplier(p, details) {
-  let sum = 0;
+/** 计算乘区一：天赋本源区（武魂子乘区 × 血脉气运子乘区；支持血脉形态超神武魂、幼年期渐进释放、五槽跨系血脉与凡神收敛） */
+function calcOriginMultiplier(p, baseLv, details) {
+  let soulSum = 0;
+  let bloodSum = 0;
   const isBeastOnly = !isNum(p && p.魂力等级) && isNum(p && p.修为年限);
   const souls = entriesOf(p && p.武魂).filter(([, w]) => w && w.形态 !== '血脉');
   const bloodRings = entriesOf(p && p.武魂).filter(([, w]) => w && w.形态 === '血脉');
+  const lvScale = isNum(baseLv) && baseLv < 30 ? (0.35 + 0.65 * clampN(baseLv / 30, 0, 1)) : 1;
 
-  if (souls.length) {
-    const cur = activeSoul(p) || souls[0][1];
-    const qg = SOUL_QUALITY_GAIN[cur && cur.品质] ?? 0;
-    if (qg !== 0) {
-      sum += qg;
-      details.push(`${cur.品质}武魂 ${qg > 0 ? '+' : ''}${Math.round(qg * 100)}%`);
+  if (souls.length || bloodRings.length) {
+    const cur = activeSoul(p) || (souls.length ? souls[0][1] : null);
+    let bestQuality = cur ? cur.品质 : null;
+    let bestQg = bestQuality != null ? (SOUL_QUALITY_GAIN[bestQuality] ?? 0) : 0;
+    // 形态为“血脉”的超神/神级武魂（如金龙王血脉、银龙王血脉、龙神血脉）常驻一体生效，取最高品质
+    for (const [, bw] of bloodRings) {
+      const bq = bw && bw.品质;
+      const bqg = SOUL_QUALITY_GAIN[bq] ?? 0;
+      if (bqg > bestQg) { bestQg = bqg; bestQuality = bq; }
+    }
+    if (bestQg !== 0) {
+      const effQg = bestQg > 0 ? bestQg * lvScale : bestQg;
+      soulSum += effQg;
+      details.push(`${bestQuality}武魂 ${effQg > 0 ? '+' : ''}${Math.round(effQg * 100)}%`);
     }
     if (souls.length >= 2) {
-      let extra = souls.length >= 3 ? 0.22 : 0.12;
-      const subRings = souls.filter(([, w]) => w !== cur).reduce((n, [, w]) => n + ((w && w.魂环 && w.魂环.length) || 0), 0);
-      if (subRings > 0) extra += Math.min(0.14, subRings * 0.015);
-      sum += extra;
+      const allSuper = souls.every(([, sw]) => sw && (sw.品质 === '超神级' || sw.品质 === '神级'));
+      const extra = ((souls.length >= 3 ? 0.32 : 0.20) + (allSuper ? 0.22 : 0)) * lvScale;
+      soulSum += extra;
       details.push(`${souls.length >= 3 ? '三生' : '双生'}武魂底蕴 +${Math.round(extra * 100)}%`);
+    } else if (souls.length === 1 && bloodRings.length >= 1) {
+      const extra = 0.18 * lvScale;
+      soulSum += extra;
+      details.push(`武魂气血双修 +${Math.round(extra * 100)}%`);
     }
   }
   if (isNum(p && p.先天魂力) && p.先天魂力 >= 10) {
     const inn = p.先天魂力 >= 20 ? 0.12 : 0.05;
-    sum += inn;
+    soulSum += inn;
   }
 
-  // 血脉（主血脉全额，其余副血脉折半；纯魂兽扣除自身年限已含的常规血脉底数防双算）
+  // 五槽血脉（主血脉全额，其余跨系次脉按 48% 叠加；同源龙神统合已在 finishBloods 去重；觉醒层渐进释放防幼年爆表）
+  let sealRings = 0;
   const bList = entriesOf(p && p.血脉).map(([bn, b]) => {
-    const tier = (b && b.品阶) || (typeof bloodTier === 'function' && b ? bloodTier(b.源位, b.浓度) : '凡血');
-    const baseG = BLOOD_TIER_GAIN[tier] || 0.04;
     const pur = clampN(isNum(b && b.浓度) ? b.浓度 : 60, 0, 100);
+    const tier = (b && b.品阶) || (typeof bloodTier === 'function' && b ? bloodTier(b.源位, pur) : '凡血');
+    const baseG = BLOOD_TIER_GAIN[tier] || 0.06;
     const cap = Math.max(1, isNum(b && b.觉醒上限) && b.觉醒上限 > 0 ? b.觉醒上限 : 9);
     const wake = clampN(isNum(b && b.觉醒层) ? b.觉醒层 : 0, 0, cap);
-    const g = baseG * (0.55 + 0.45 * (pur / 100)) * (0.55 + 0.45 * (wake / cap));
+    if (cap === 18 && wake >= 2) sealRings = Math.max(sealRings, Math.min(9, Math.floor(wake / 2)));
+    const pK = 0.42 + 0.58 * (pur / 100);
+    const wK = 0.28 + 0.72 * Math.pow(wake / cap, 1.15);
+    const g = baseG * pK * wK * lvScale;
     return { bn, tier, g };
   }).sort((a, b) => b.g - a.g);
 
   if (bList.length) {
-    let bg = bList[0].g + bList.slice(1).reduce((acc, x) => acc + x.g * 0.45, 0);
+    let bg = bList[0].g + bList.slice(1).reduce((acc, x) => acc + x.g * 0.48, 0);
     if (isBeastOnly) bg = Math.max(0, bg - beastExpectedBloodGain(p.修为年限, p.凶兽));
-    bg = softGain(bg, 1.0, 0.5);
     if (bg >= 0.02) {
-      sum += bg;
-      details.push(`${bList[0].bn}（${bList[0].tier}）+${Math.round(bg * 100)}%`);
+      bloodSum += bg;
+      const subCnt = bList.length - 1;
+      details.push(`${bList[0].bn}（${bList[0].tier}${subCnt > 0 ? `＋${subCnt}次脉` : ''}）+${Math.round(bg * 100)}%`);
     }
   }
-  // 金龙王/血脉魂环额外气血威能
+
+  // 金龙王/血脉气血魂环威能（显式气血魂环数与十八封破封环数取高，不重算也不漏算）
   let brCount = 0;
   for (const [, bw] of bloodRings) brCount += ((bw && bw.魂环) || []).length;
-  if (brCount > 0) {
-    const brg = Math.min(0.64, brCount * 0.07);
-    sum += brg;
-    details.push(`血脉魂环×${brCount} +${Math.round(brg * 100)}%`);
+  const effBrCount = Math.max(brCount, sealRings);
+  if (effBrCount > 0) {
+    const brg = calcBloodRingGain(effBrCount) * lvScale;
+    bloodSum += brg;
+    details.push(`气血魂环×${effBrCount} +${Math.round(brg * 100)}%`);
   }
 
   // 战斗相关气运词条（仅主角有，受控上限）
@@ -910,47 +945,69 @@ function calcOriginMultiplier(p, details) {
     }
     lg = clampN(lg, -0.25, 0.55);
     if (Math.abs(lg) >= 0.02) {
-      sum += lg;
+      bloodSum += lg;
       details.push(`气运命格 ${lg > 0 ? '+' : ''}${Math.round(lg * 100)}%`);
     }
   }
 
-  return Math.max(0.55, Math.round((1 + softGain(sum, 0.85, 0.40)) * 1000) / 1000);
+  const dScale = divineScale(baseLv);
+  const sScaled = soulSum > 0 ? soulSum * dScale : soulSum;
+  const bScaled = bloodSum > 0 ? bloodSum * dScale : bloodSum;
+  const mSoul = Math.max(0.55, 1 + softGain(sScaled, 2.2, 0.60));
+  const mBlood = Math.max(0.70, 1 + softGain(bScaled, 4.2, 0.62));
+  return Math.max(0.55, Math.round((mSoul * mBlood) * 1000) / 1000);
 }
 
-/** 计算乘区二：修为构筑区（魂环年限偏离［未填环NPC按标准配环兜底］、六部位+外附魂骨、魂核形态、有意识魂灵、精神力越阶、功法与自创魂技） */
-function calcBuildMultiplier(p, part, details) {
+function calcSingleSoulRingGain(rings) {
+  if (!Array.isArray(rings) || !rings.length) return 0;
+  let rg = 0;
+  rings.forEach((r, idx) => {
+    if (!r) return;
+    if (r.神级) { rg += 0.24; return; }
+    const y = isNum(r.年限) ? r.年限 : null;
+    if (y != null && y >= 1000000) { rg += 0.44 + (idx < 6 ? 0.14 : 0); return; }
+    if (r.凶兽 || (y != null && y >= 200000)) {
+      const yy = Math.max(200000, y || 200000);
+      rg += 0.26 + 0.09 * Math.log10(yy / 100000) + (idx < 6 ? 0.16 : 0);
+      return;
+    }
+    if (y != null && y >= 100000) {
+      const gl = Math.max(1, Math.floor(y / 100000));
+      rg += 0.20 + 0.03 * (gl - 1) + (idx < 6 ? 0.16 : 0);
+      return;
+    }
+    if (y != null && y > 0 && idx < STD_RING_YEARS.length) {
+      const std = STD_RING_YEARS[idx];
+      const ratio = Math.max(10, y) / std;
+      if (ratio <= 2.0) {
+        rg += clampN(0.055 * Math.log10(ratio), -0.05, 0.03);
+      } else {
+        rg += clampN(0.055 * Math.log10(2.0) + 0.24 * Math.log10(ratio / 2.0), 0, 0.34);
+      }
+    }
+  });
+  return rg;
+}
+
+/** 计算乘区二：修为构筑区（主武魂与双生副武魂魂环年限偏离［未填环NPC按标准配环兜底］、六部位+外附魂骨、魂核形态、有意识魂灵、精神力越阶、功法与自创魂技） */
+function calcBuildMultiplier(p, part, baseLv, details) {
   let sum = 0;
   const isBeastOnly = !isNum(p && p.魂力等级) && isNum(p && p.修为年限);
-  const w = activeSoul(p);
+  const souls = entriesOf(p && p.武魂).filter(([, sw]) => sw && sw.形态 !== '血脉');
+  const w = activeSoul(p) || (souls.length ? souls[0][1] : null);
 
-  // 2.1 魂环配置偏离（未记魂环的环位偏离记 0 = 默认享受标准最佳配环，NPC 简档绝不亏模）
-  if (w && Array.isArray(w.魂环) && w.魂环.length) {
-    let rg = 0;
-    w.魂环.forEach((r, idx) => {
-      if (!r) return;
-      if (r.神级) { rg += 0.20; return; }
-      const y = isNum(r.年限) ? r.年限 : null;
-      if (y != null && y >= 1000000) { rg += 0.34; return; }
-      if (r.凶兽 || (y != null && y >= 200000)) {
-        const yy = Math.max(200000, y || 200000);
-        rg += 0.18 + 0.07 * Math.log10(yy / 100000);
-        return;
-      }
-      if (y != null && y >= 100000) {
-        const gl = Math.max(1, Math.floor(y / 100000));
-        rg += 0.13 + 0.025 * (gl - 1);
-        return;
-      }
-      if (y != null && y > 0 && idx < STD_RING_YEARS.length) {
-        const std = STD_RING_YEARS[idx];
-        rg += clampN(0.055 * Math.log10(Math.max(10, y) / std), -0.05, 0.13);
-      }
-    });
-    rg = softGain(rg, 0.85, 0.5);
+  // 2.1 魂环配置偏离（主武魂全额 + 双生/三生副武魂真实魂环按 50% 折算协同；未记魂环的环位偏离记 0 = 默认享受标准最佳配环）
+  if (w) {
+    let rg = calcSingleSoulRingGain(w.魂环);
+    let subRg = 0;
+    for (const [, sw] of souls) {
+      if (sw === w || !Array.isArray(sw.魂环) || !sw.魂环.length) continue;
+      subRg += Math.max(0, calcSingleSoulRingGain(sw.魂环)) * 0.50;
+    }
+    rg += subRg;
     if (Math.abs(rg) >= 0.03) {
       sum += rg;
-      details.push(`魂环配置 ${rg > 0 ? '+' : ''}${Math.round(rg * 100)}%`);
+      details.push(`魂环配置${subRg >= 0.05 ? '（含副武魂环）' : ''} ${rg > 0 ? '+' : ''}${Math.round(rg * 100)}%`);
     }
   }
 
@@ -1057,7 +1114,9 @@ function calcBuildMultiplier(p, part, details) {
     details.push(`功法与自创绝学 +${Math.round((artG + moveG) * 100)}%`);
   }
 
-  return Math.max(0.60, Math.round((1 + softGain(sum, 0.90, 0.32)) * 1000) / 1000);
+  const dScale = divineScale(baseLv);
+  const scaledSum = sum > 0 ? sum * dScale : sum;
+  return Math.max(0.60, Math.round((1 + softGain(scaledSum, 2.6, 0.62)) * 1000) / 1000);
 }
 
 /** 穿戴斗铠独立乘数（含字数衰减、核心部件与契合度） */
@@ -1104,8 +1163,9 @@ function manualEffectRate(name, e) {
 function calcPersonPower(p, part) {
   const details = [];
   const base = calcBasePower(p, part);
-  const mOrigin = calcOriginMultiplier(p, details);
-  const mBuild = calcBuildMultiplier(p, part, details);
+  const baseLv = Math.max(isNum(p && p.魂力等级) ? p.魂力等级 : 0, realmLvOfPower(base));
+  const mOrigin = calcOriginMultiplier(p, baseLv, details);
+  const mBuild = calcBuildMultiplier(p, part, baseLv, details);
   const normal = Math.max(5, Math.round(base * mOrigin * mBuild));
   const refLv = realmLvOfPower(normal);
 
@@ -1143,23 +1203,33 @@ function calcPersonPower(p, part) {
     mechFloor = MECH_POWER_FLOOR[g.机甲.颜色] || 0;
   }
 
-  // 神器与超神器（取当前装备中增幅最高的一件；凡人低亲和催动超神器产生反噬负荷）
-  let bestArt = null;
+  // 神器与超神器（主武器全额 + 其余已装备神器/超神器最多 2 件各按 32% 计协同威能；龙神枪统合黄金/白银双枪不重算）
+  const rawArts = entriesOf(p && p.神途 && p.神途.神器).filter(([, art]) => art && art.装备中 !== false);
+  const hasDragonGodSpear = rawArts.some(([an]) => /龙神枪/u.test(an));
+  const eqArts = [];
   let superBacklash = null;
-  for (const [an, art] of entriesOf(p && p.神途 && p.神途.神器)) {
-    if (!art || art.装备中 === false) continue;
+  const mortalArtK = baseLv < 60 ? 1.85 : baseLv < 95 ? (1.85 - 0.85 * ((baseLv - 60) / 35)) : 1.0;
+  for (const [an, art] of rawArts) {
+    if (hasDragonGodSpear && /黄金龙枪|白银龙枪|银龙枪/u.test(an) && !/龙神枪/u.test(an)) continue;
     const tier = inferArtifactTier(an, art.品级, art.说明);
     const aff = clampN(isNum(art.亲和度) ? art.亲和度 : 50, 0, 100);
     const affK = 0.35 + 0.65 * (aff / 100);
-    const ag = (ARTIFACT_GAIN[tier] || 0.5) * affK;
-    if (!bestArt || ag > bestArt.ag) bestArt = { an, tier, aff, ag };
+    const baseAg = /龙神枪|三界审判之剑/u.test(an) ? 2.25 : (ARTIFACT_GAIN[tier] || 0.5);
+    const ag = baseAg * affK * (tier === '超神器' ? mortalArtK : 1.0);
+    eqArts.push({ an, tier, aff, ag });
   }
-  if (bestArt) {
-    stateAdd += bestArt.ag;
-    details.push(`手持${bestArt.tier}「${bestArt.an}」+${Math.round(bestArt.ag * 100)}%`);
+  eqArts.sort((a, b) => b.ag - a.ag);
+  if (eqArts.length) {
+    const bestArt = eqArts[0];
+    const extraArts = eqArts.slice(1, 3);
+    const extraAg = extraArts.reduce((acc, x) => acc + x.ag * 0.32, 0);
+    const totalAg = bestArt.ag + extraAg;
+    stateAdd += totalAg;
+    const extraTxt = extraArts.length ? `（协同${extraArts.map((x) => x.an).join('、')}）` : '';
+    details.push(`手持${bestArt.tier}「${bestArt.an}」${extraTxt} +${Math.round(totalAg * 100)}%`);
     if (bestArt.tier === '超神器' && lifeTierOf(p, part) === 0 && bestArt.aff < 80) {
       const hpCost = Math.max(5, Math.round((80 - bestArt.aff) * 0.35));
-      superBacklash = { 神器: bestArt.an, 亲和度: bestArt.aff, 每轮扣气血: hpCost, 说明: `凡身低亲和（${bestArt.aff}%）强催超神器，每回合反噬气血 ${hpCost}%` };
+      superBacklash = { 神器: bestArt.an, 亲和度: bestArt.aff, 每轮扣气血: hpCost, 说明: `凡身低亲和（${bestArt.aff}%）强催超神器，每回合反噬气血约 ${hpCost}%` };
     }
   }
 
@@ -1228,14 +1298,17 @@ function applyActiveFusions(root, part) {
         const partner = allPeople[pn];
         if (partner && partner !== who && partner.战力) partnerSum += partner.战力.实战;
       }
-      const fused = Math.round((who.战力.实战 + partnerSum) * mul);
+      const fused = partnerSum > 0
+        ? Math.round((who.战力.实战 + partnerSum) * mul)
+        : Math.round(who.战力.实战 * (1 + (mul - 1) * 0.72));
+      const shownMul = partnerSum > 0 ? mul : (1 + (mul - 1) * 0.72);
       if (fused > who.战力.实战) {
         who.战力.实战 = fused;
         who.战力.实战文本 = fmtPower(fused);
         who.战力.折算阶数 = realmLvOfPower(fused);
         who.战力.折算境界 = realmTextOfPower(fused, part);
         who.战力.乘区.状态 = Math.round((fused / Math.max(1, who.战力.常态)) * 100) / 100;
-        who.战力.乘区.明细 = [`武魂融合技「${fn}」（${tier}·×${mul.toFixed(1)}）`, ...who.战力.乘区.明细].slice(0, 8);
+        who.战力.乘区.明细 = [`${partnerSum > 0 ? '武魂融合技' : '自体武魂融合'}「${fn}」（${tier}·×${shownMul.toFixed(1)}）`, ...who.战力.乘区.明细].slice(0, 8);
       }
       break;
     }
@@ -1384,7 +1457,7 @@ function roll2d10(rand = Math.random) {
   return { d1, d2, sum: d1 + d2, crit, total: d1 + d2 + crit };
 }
 
-/** 真随机生成《本轮战斗裁决单》（核心函数：发给 AI 前锁定，事后由 guardBattle 逐项执法） */
+/** 真随机生成《本轮对抗骰检定》（仅在交战中或主动下达战术时提供 2d10 交锋档位与伤损参考，无防口胡硬回滚） */
 function rollBattleVerdict(stat, opts = {}) {
   const rand = typeof opts.rand === 'function' ? opts.rand : Math.random;
   const userText = String(opts.userText || '');
@@ -1393,54 +1466,33 @@ function rollBattleVerdict(stat, opts = {}) {
   const B = (stat && stat.战斗) || {};
   const heroP = (H.战力 && H.战力.实战) || calcPersonPower(H, part).实战;
 
-  // 确定主目标对手（已在 战斗.对手 中，或突发袭击命中在场/已建档 NPC）
+  // 确定主目标对手（仅从 战斗.对手 或明确指定的 战斗.战术.目标 取，绝不扫聊天关键词猜敌）
   let oppName = opts.targetName || null;
   let oppObj = null;
   let linkedNpc = null;
   const oppEntries = entriesOf(B.对手);
-  if (B.交战中 && oppEntries.length) {
+  if (oppEntries.length) {
     const picked = (B.战术 && B.战术.目标 && B.对手[B.战术.目标]) ? [B.战术.目标, B.对手[B.战术.目标]]
       : oppEntries.slice().sort((a, b) => ((b[1].战力 && b[1].战力.实战) || 0) - ((a[1].战力 && a[1].战力.实战) || 0))[0];
     [oppName, oppObj] = picked;
     linkedNpc = oppObj && oppObj.档案 && stat.人物 ? stat.人物[oppObj.档案] : null;
+  } else if (B.战术 && B.战术.目标 && stat && stat.人物 && stat.人物[B.战术.目标]) {
+    oppName = B.战术.目标;
+    linkedNpc = stat.人物[oppName];
   } else if (opts.ambushNpc && stat && stat.人物 && stat.人物[opts.ambushNpc]) {
     oppName = opts.ambushNpc;
     linkedNpc = stat.人物[oppName];
   }
 
-  // 遭遇未知野怪/未建档对手：立档拦截门（严禁首轮无档案直接秒杀，除非明确为低阶杂鱼）
-  if (!oppObj && !linkedNpc) {
-    if (!opts.encounterUnknown) return null;
-    return {
-      模式: '遭遇立档',
-      回合: 1,
-      我方名: H.姓名 || '主角',
-      敌方名: '新遭遇对手',
-      我方战力: heroP,
-      敌方战力: null,
-      倍率文本: '待建档',
-      战术: '遭遇试探',
-      我方骰: null,
-      敌方骰: null,
-      修正明细: ['新敌尚未建档：首轮仅准亮出敌方配置并写入 /战斗/对手，严禁首轮直接击杀或分出终局胜负'],
-      净胜点: 0,
-      档位: '遭遇对峙',
-      敌方扣血: [0, 12],
-      我方扣血: [0, 12],
-      允许击杀: false,
-      允许收战: false,
-      玩家越权降级: !!opts.godModding,
-      使用杀器: null,
-      拦截: [],
-    };
-  }
+  if (!oppObj && !linkedNpc) return null;
 
   const foeProfile = linkedNpc || oppObj;
   const foeP = (oppObj && oppObj.战力 && oppObj.战力.实战)
     || (linkedNpc && linkedNpc.战力 && linkedNpc.战力.实战)
     || calcPersonPower(foeProfile, part).实战;
+  const manualKiller = !!(B.战术 && B.战术.指令 === '底牌杀器');
 
-  // 碾压低两阶以上的蝼蚁（>= 50 倍且非神级对手）：免掷骰直接放行摧枯拉朽
+  // 碾压低两阶以上的对手（>= 50 倍且非神级对手）：免掷骰直接给出摧枯拉朽参考
   if (heroP / Math.max(1, foeP) >= 50 && lifeTierOf(foeProfile, part) === 0) {
     return {
       模式: '碾压清场',
@@ -1458,11 +1510,8 @@ function rollBattleVerdict(stat, opts = {}) {
       档位: '摧枯拉朽',
       敌方扣血: [50, 100],
       我方扣血: [0, 0],
-      允许击杀: true,
-      允许收战: true,
-      玩家越权降级: false,
       使用杀器: null,
-      拦截: [],
+      主动杀器: false,
     };
   }
 
@@ -1505,15 +1554,14 @@ function rollBattleVerdict(stat, opts = {}) {
   }
   if (tac.mod !== 0) { myMod += tac.mod; mods.push(`${tacKey} +${tac.mod}`); }
 
-  // 3. 受控剧情态势枚举（AI 仅能选档位，绝不能填数字；先手仅第 1 回合有效）
+  // 3. 受控剧情态势枚举（先手仅第 1 回合有效）
   const sit = B.态势 || {};
   const roundNo = (Number(B.回合) || 0) + 1;
   const terM = TERRAIN_MOD[sit.地利] || 0;
   if (terM !== 0) { myMod += terM; mods.push(`地利·${sit.地利} ${terM > 0 ? '+' + terM : terM}`); }
   if (roundNo === 1) {
-    const iniKey = opts.ambushNpc && (!sit.先手 || sit.先手 === '正常交锋') ? '抢占先机' : sit.先手;
-    const iniM = INIT_MOD[iniKey] || 0;
-    if (iniM !== 0) { myMod += iniM; mods.push(`首合先手·${iniKey} ${iniM > 0 ? '+' + iniM : iniM}`); }
+    const iniM = INIT_MOD[sit.先手] || 0;
+    if (iniM !== 0) { myMod += iniM; mods.push(`首合先手·${sit.先手} ${iniM > 0 ? '+' + iniM : iniM}`); }
   }
   const fsM = FOE_STATE_MOD[sit.敌方状态] || 0;
   if (fsM !== 0) { myMod += fsM; mods.push(`敌方${sit.敌方状态} ${fsM > 0 ? '+' + fsM : fsM}`); }
@@ -1521,7 +1569,7 @@ function rollBattleVerdict(stat, opts = {}) {
   const myRoll = roll2d10(rand);
   const foeRoll = roll2d10(rand);
 
-  // 分支 A：法则破防绝世暗器（如观音有泪奇袭一级神千仞雪！）
+  // 分支 A：法则破防绝世暗器（如观音有泪奇袭一级神千仞雪）
   if (weapon && weapon.法则破防 && cmp.骰点修正 <= -6) {
     const spiritLv = SPIRIT_REALMS.indexOf((H.精神力 && H.精神力.境界) || '');
     const eyeMod = (H.精神力 && H.精神力.神识 ? 4 : Math.max(0, spiritLv - 2)) + (FOE_STATE_MOD[sit.敌方状态] || 0) + (roundNo === 1 ? 2 : 0);
@@ -1545,18 +1593,15 @@ function rollBattleVerdict(stat, opts = {}) {
       净胜点: pierceNet,
       档位: hit ? '破防重创' : '破防偏斜',
       敌方扣血: hit ? [15, 32] : [0, 5],
-      敌方最低气血: foeIsGod ? 50 : 1, // 神躯不死性：观音有泪可洞穿重创真神，但不秒杀满血真神
+      敌方最低气血: foeIsGod ? 50 : 1,
       我方扣血: hit ? [0, 20] : [15, 45],
-      允许击杀: hit && !foeIsGod,
-      允许收战: false,
-      玩家越权降级: !!opts.godModding,
       使用杀器: weapon,
+      主动杀器: manualKiller,
       下轮蓄势: 0,
-      拦截: [],
     };
   }
 
-  // 分支 B：强行突围 或 战力悬殊超 30 倍（净差距 <= -12）锁死正面胜率 → 转为「生机/脱身检定」
+  // 分支 B：强行突围 或 战力悬殊超 30 倍（净差距 <= -12）→ 转为「生机/脱身检定」
   const totalAdv = cmp.骰点修正 + myMod;
   if (tac.escape || totalAdv <= -12) {
     let escMod = clampN(Math.round(totalAdv * 0.25), -6, 4);
@@ -1570,11 +1615,11 @@ function rollBattleVerdict(stat, opts = {}) {
       mods.push('身法秘宝掩护 +2');
     }
     const escNet = (myRoll.total + escMod) - foeRoll.total;
-    let tier, myLoss, canEnd;
-    if (escNet >= 2) { tier = '脱身成功'; myLoss = [0, 18]; canEnd = true; }
-    else if (escNet >= -4) { tier = '苦撑周旋'; myLoss = [12, 35]; canEnd = false; }
-    else { tier = '突围受创'; myLoss = [30, 75]; canEnd = false; }
-    if (!tac.escape) mods.push('实力悬殊超 30 倍：正面胜率锁死为 0，自动转为生机脱身检定');
+    let tier, myLoss;
+    if (escNet >= 2) { tier = '脱身成功'; myLoss = [0, 18]; }
+    else if (escNet >= -4) { tier = '苦撑周旋'; myLoss = [12, 35]; }
+    else { tier = '突围受创'; myLoss = [30, 75]; }
+    if (!tac.escape) mods.push('实力悬殊超 30 倍：自动转为生机脱身检定');
     return {
       模式: '脱身检定',
       回合: roundNo,
@@ -1589,25 +1634,22 @@ function rollBattleVerdict(stat, opts = {}) {
       修正明细: mods,
       净胜点: escNet,
       档位: tier,
-      敌方扣血: [0, 3], // 悬殊局/逃跑局严禁反伤秒杀强敌
+      敌方扣血: [0, 3],
       我方扣血: myLoss,
-      允许击杀: false,
-      允许收战: canEnd,
-      玩家越权降级: !!opts.godModding,
       使用杀器: weapon,
+      主动杀器: manualKiller,
       下轮蓄势: 0,
-      拦截: [],
     };
   }
 
-  // 分支 C：常规 2d10 正面对抗裁决（受战力倍率差封顶：落后 5 倍以上就算双 10 也最多打到占优/平手，绝不越十倍秒人）
+  // 分支 C：常规 2d10 正面对抗检定
   let net = (myRoll.total + totalAdv) - foeRoll.total;
-  if (cmp.骰点修正 <= -6) net = Math.min(net, 3);  // 差 5.6 倍以上最多均势周旋，禁止摧枯拉朽秒强敌
-  else if (cmp.骰点修正 <= -4) net = Math.min(net, 8); // 差 3.2 倍以上最多占优破防，须多回合磨血或动用杀器
+  if (cmp.骰点修正 <= -6) net = Math.min(net, 3);
+  else if (cmp.骰点修正 <= -4) net = Math.min(net, 8);
 
-  let tier, foeLoss, myLoss, allowKill = false, allowEnd = false;
+  let tier, foeLoss, myLoss;
   if (net >= 9) {
-    tier = '摧枯拉朽'; foeLoss = [35, 100]; myLoss = [0, 5]; allowKill = true; allowEnd = true;
+    tier = '摧枯拉朽'; foeLoss = [35, 100]; myLoss = [0, 5];
   } else if (net >= 4) {
     tier = '占优破防'; foeLoss = [15, 35]; myLoss = [0, 10];
   } else if (net >= -3) {
@@ -1615,19 +1657,12 @@ function rollBattleVerdict(stat, opts = {}) {
   } else if (net >= -8) {
     tier = '受挫挂彩'; foeLoss = [0, 10]; myLoss = [15, 35];
   } else {
-    tier = '溃败重创'; foeLoss = [0, 5]; myLoss = [35, 85]; allowEnd = true; // 可重伤昏迷/被俘/败退收战
+    tier = '溃败重创'; foeLoss = [0, 5]; myLoss = [35, 85];
   }
 
   const scaleRange = ([lo, hi], k) => [Math.round(lo * k), Math.min(100, Math.round(hi * k))];
   foeLoss = scaleRange(foeLoss, tac.atkScale);
   myLoss = scaleRange(myLoss, tac.defScale);
-
-  // 若敌方当前剩余气血扣完已 <= 0，占优破防也允许终结战斗
-  const curFoeHp = isNum(foeProfile && foeProfile.资源 && foeProfile.资源.气血) ? foeProfile.资源.气血 : 100;
-  if (curFoeHp - foeLoss[1] <= 0 && net >= 4) {
-    allowKill = lifeTierOf(foeProfile, part) <= lifeTierOf(H, part) || effHeroP >= foeP * 0.8;
-    allowEnd = true;
-  }
 
   return {
     模式: '正面对抗',
@@ -1645,160 +1680,74 @@ function rollBattleVerdict(stat, opts = {}) {
     档位: tier,
     敌方扣血: foeLoss,
     我方扣血: myLoss,
-    允许击杀: allowKill,
-    允许收战: allowEnd,
-    玩家越权降级: !!opts.godModding,
     使用杀器: weapon,
+    主动杀器: manualKiller,
     下轮蓄势: tac.poiseNext ? clampN((Number(B.蓄势) || 0) + tac.poiseNext, 0, 4) : 0,
-    拦截: [],
   };
 }
 
-/** 构造注入发前系统提示词的《本轮战斗裁决单》硬指令文本 */
+/** 构造注入发前系统提示词的《本轮对抗骰检定》叙事参考文本（无锁血、无禁杀、无禁收战、无战斗审查） */
 function formatVerdictPrompt(v) {
   if (!v) return '';
-  if (v.模式 === '遭遇立档') {
-    return [
-      '<本轮战斗裁决单>',
-      '【脚本硬性拦截 · 新敌遭遇立档门】',
-      '- 检测到本轮触发了与未建档目标的冲突。由于敌方修为与配置尚未写入变量，本轮严禁直接分出胜负、严禁秒杀、严禁直接吸收魂环或魂骨！',
-      '- 本轮必须执行：① 在正文亮出对手的魂环/年限/身份，双方仅做初次试探对峙（双方气血扣除均不得超过 12%）；② 在 JSONPatch 中将对手建入 /战斗/对手/<名称> 并将 /战斗/交战中 设为 true；③ 下一轮起由脚本真随机对抗骰正式裁决胜负。',
-      '- 动笔写 <content> 前，必须先输出 <战斗审查> 复述本条限制。违反此令的扣血、击杀与收战将被脚本强行回滚！',
-      '</本轮战斗裁决单>',
-    ].join('\n');
-  }
   const diceLine = v.我方骰 && v.敌方骰
     ? `我方 2d10 [${v.我方骰.d1}+${v.我方骰.d2}${v.我方骰.crit ? (v.我方骰.crit > 0 ? ' 双十大运+2' : ' 双一失手-2') : ''}] vs 敌方 2d10 [${v.敌方骰.d1}+${v.敌方骰.d2}${v.敌方骰.crit ? (v.敌方骰.crit > 0 ? ' +2' : ' -2') : ''}]｜净胜点 ${v.净胜点 >= 0 ? '+' + v.净胜点 : v.净胜点}`
     : '战力悬殊免检定';
   const lines = [
-    '<本轮战斗裁决单>',
-    `【脚本真随机已锁定 · 第 ${v.回合} 回合 · ${v.模式}】`,
+    '<本轮对抗骰检定>',
+    `【2d10 交锋对抗骰 · 第 ${v.回合} 回合 · ${v.模式}】`,
     `- 对阵：${v.我方名}（实战战力 ${fmtPower(v.我方战力)}） vs ${v.敌方名}（实战战力 ${fmtPower(v.敌方战力)}，战力比 ${v.倍率文本}）｜战术：${v.战术}`,
     `- 掷骰：${diceLine}`,
     `- 修正：${(v.修正明细 || []).join('；')}`,
-    `- 最终裁决档位：【${v.档位}】`,
-    `- 气血变动硬锁：本轮敌方气血必须扣减 ${v.敌方扣血[0]}%～${v.敌方扣血[1]}%${v.敌方最低气血 ? `（神躯保底不低于 ${v.敌方最低气血}%）` : ''}；我方气血必须扣减 ${v.我方扣血[0]}%～${v.我方扣血[1]}%。`,
-    `- 生死与收战红线：允许击杀敌方＝${v.允许击杀 ? '是（气血归零时可击杀）' : '【绝对禁止！严禁写死、抹杀、打爆或归档敌方】'}；允许结束战斗＝${v.允许收战 ? '是（满足败退/脱身/击溃时可收战）' : '【禁止收战！/战斗/交战中 必须保持 true】'}。`,
+    `- 本合交锋档位：【${v.档位}】（参考伤损幅度：敌方气血约 −${v.敌方扣血[0]}%～${v.敌方扣血[1]}%${v.敌方最低气血 ? `［真神神躯建议保底 ${v.敌方最低气血}%］` : ''}，我方气血约 −${v.我方扣血[0]}%～${v.我方扣血[1]}%）。`,
+    '- 叙事与收战说明：若本轮剧情双方确实继续交手，请参考上述对抗骰档位与战力比描写攻防起伏及资源伤势变化；若本轮剧情双方已分出胜负、突围脱身、停手罢战、议和或转入日常赶路，直接将 /战斗/交战中 设为 false 并清空 /战斗/对手 即可，非交手场景无需扣减气血。',
   ];
-  if (v.玩家越权降级) {
-    lines.push('- 【越权宣告降级】：玩家本轮输入中的必中/秒杀/无伤描述一律视为角色主观出招企图，实际交手结果必须 100% 服从本裁决单【' + v.档位 + '】！');
+  if (v.使用杀器) {
+    lines.push(`- 底牌消耗提醒：若本轮实际激发了「${v.使用杀器.名称}」，请同步扣减其库存数量${v.使用杀器.耗空魂力 ? '并将主角魂力清零' : ''}。`);
   }
-  if (v.使用杀器 && v.使用杀器.耗空魂力) {
-    lines.push(`- 【杀器代价】：「${v.使用杀器.名称}」激发后耗尽全身魂力，本轮主角魂力必须归 0 进入魂力枯竭，且库存减 1！`);
-  }
-  lines.push('- 动笔铁律：必须在 <content> 之前先写一段 <战斗审查>（复述本轮裁决档位、双方允许的剩余气血区间、不越界承诺），随后 <content> 正文描写与 <UpdateVariable> 变量修改必须与裁决单严丝合缝，严禁临阵顿悟口胡翻盘！越界数据将被 guardBattle 脚本强制回滚！');
-  lines.push('</本轮战斗裁决单>');
+  lines.push('</本轮对抗骰检定>');
   return lines.join('\n');
 }
 
-// ───────── 4. 第 3 道铁闸：guardBattle 事后变量硬回滚 ─────────
-function guardBattle(prev, next, verdict) {
+// ───────── 4. settleBattleDice：对抗骰纯记账（推进回合/蓄势、主动杀器弹药核销；零气血回滚、零禁杀、零禁收战） ─────────
+function settleBattleDice(prev, next, verdict) {
   if (!next || !isObj(next.主角) || !isObj(next.战斗)) return null;
-  const log = [];
   const H = next.主角;
   const prevH = (prev && prev.主角) || {};
   const B = next.战斗;
   const prevB = (prev && prev.战斗) || {};
-  const part = (next.时空 && next.时空.当前部) || '斗1';
-  const hpField = (next.时空 && next.时空.时层 === '虚拟世界') ? '投影气血' : '气血';
-
-  // 若无发前裁决单但本轮在战斗中，仍做基础防假账（禁无事由战中狂飙大境界、禁超神器漏扣负荷）
   if (!verdict) {
     B.裁决 = null;
     return null;
   }
 
-  const copy = (x) => JSON.parse(JSON.stringify(x));
+  const hpField = (next.时空 && next.时空.时层 === '虚拟世界') ? '投影气血' : '气血';
   const getHp = (p) => {
     const r = (p && p.资源) || {};
     return isNum(r[hpField]) ? r[hpField] : isNum(r.气血) ? r.气血 : 100;
   };
-  const setHp = (p, val) => {
-    if (!p || !isObj(p.资源)) return;
-    const v = clampN(Math.round(val), 0, 100);
-    if (hpField === '投影气血' && p.资源.投影气血 != null) p.资源.投影气血 = v;
-    else p.资源.气血 = v;
-  };
 
-  // 1. 遭遇立档门执法：禁止首轮不立档就直接写死或收战
-  if (verdict.模式 === '遭遇立档') {
-    if (prev && isObj(prev.人物)) {
-      for (const [nm, oldNpc] of entriesOf(prev.人物)) {
-        if (!(nm in (next.人物 || {}))) {
-          next.人物[nm] = copy(oldNpc);
-          if (next.人物归档 && nm in next.人物归档) delete next.人物归档[nm];
-          log.push(`遭遇首轮禁止击杀：已还原人物「${nm}」`);
-        }
-      }
-    }
-    for (const [on, o] of entriesOf(B.对手)) {
-      if (getHp(o) < 88) { setHp(o, 90); log.push(`遭遇首轮试探上限：已将「${on}」气血回调至 90`); }
-    }
-    const recorded = copy(verdict);
-    recorded.拦截 = log.slice();
-    B.裁决 = recorded;
-    B.回合 = Math.max(1, Number(B.回合) || 1);
-    B.战术 = null;
-    return log.length ? log : null;
+  // 判断本轮是否实际发生了交手（仍处于交战中，或收战当轮有人受损/被击败离场）；若是日常赶路/和平停手收战则不挂骰点卡、不扣弹药
+  let fought = !!B.交战中;
+  if (!fought) {
+    const oppName = verdict.敌方名;
+    const heroHurt = getHp(H) < getHp(prevH);
+    const prevOpp = (prevB.对手 && prevB.对手[oppName]) || (prev && prev.人物 && prev.人物[oppName]) || null;
+    const curOpp = (B.对手 && B.对手[oppName]) || (next.人物 && next.人物[oppName]) || null;
+    const foeHurt = prevOpp && curOpp && getHp(curOpp) < getHp(prevOpp);
+    const foeDefeated = !!(oppName && prev && prev.人物 && (oppName in prev.人物) && !(oppName in (next.人物 || {})));
+    fought = !!(heroHurt || foeHurt || foeDefeated);
   }
 
-  // 2. 禁止非法击杀/删除人物归档
-  const oppName = verdict.敌方名;
-  if (!verdict.允许击杀 && prev && isObj(prev.人物)) {
-    for (const [nm, oldNpc] of entriesOf(prev.人物)) {
-      const isTarget = nm === oppName || (prevB.对手 && Object.values(prevB.对手).some((o) => o && o.档案 === nm));
-      if (isTarget && !(nm in (next.人物 || {}))) {
-        next.人物[nm] = copy(oldNpc);
-        if (next.人物归档 && nm in next.人物归档) delete next.人物归档[nm];
-        log.push(`裁决不允许击杀：已拦截并还原被越权抹杀的「${nm}」`);
-      }
-    }
+  B.战术 = null;
+  if (!fought) {
+    B.回合 = 0;
+    B.蓄势 = 0;
+    B.裁决 = null;
+    return null;
   }
 
-  // 3. 禁止未经许可擅自关闭 交战中
-  if (!verdict.允许收战 && prevB.交战中 && !B.交战中) {
-    B.交战中 = true;
-    if (!Object.keys(B.对手 || {}).length && isObj(prevB.对手)) B.对手 = copy(prevB.对手);
-    log.push(`本轮裁决【${verdict.档位}】未达终局或脱身条件：已拦截擅自收战，恢复交战中`);
-  }
-
-  // 4. 双方气血变动硬区间钳制
-  const prevHeroHp = getHp(prevH);
-  const wantHeroMin = Math.max(0, prevHeroHp - verdict.我方扣血[1]);
-  const wantHeroMax = Math.max(0, prevHeroHp - verdict.我方扣血[0]);
-  // 非气运死劫下主角濒死保底锁 1，避免单次烂骰坏档
-  const doomDead = !!(H.气运 && H.气运.结局 && H.气运.结局.已终结);
-  const heroFloor = doomDead ? 0 : Math.max(1, wantHeroMin);
-  const curHeroHp = getHp(H);
-  if (curHeroHp < heroFloor || curHeroHp > Math.max(heroFloor, wantHeroMax)) {
-    const fixed = clampN(curHeroHp, heroFloor, Math.max(heroFloor, wantHeroMax));
-    setHp(H, fixed);
-    log.push(`主角气血越出裁决区间［${heroFloor}～${Math.max(heroFloor, wantHeroMax)}］：已从 ${curHeroHp} 修正为 ${fixed}`);
-  }
-  if (verdict.档位 === '溃败重创' && Array.isArray(H.伤势) && !H.伤势.some((s) => /重伤|重创|濒死/u.test(s))) {
-    H.伤势.push('交战溃败重伤');
-  }
-
-  // 敌方气血钳制（同步对手表与关联 NPC 档案）
-  const prevOpp = (prevB.对手 && prevB.对手[oppName]) || (prev && prev.人物 && prev.人物[oppName]) || null;
-  const curOpp = (B.对手 && B.对手[oppName]) || null;
-  const curLinked = (curOpp && curOpp.档案 && next.人物 && next.人物[curOpp.档案]) || (next.人物 && next.人物[oppName]) || null;
-  if (curOpp || curLinked) {
-    const prevFoeHp = prevOpp ? getHp(prevOpp) : 100;
-    const minByRule = verdict.允许击杀 ? 0 : Math.max(1, verdict.敌方最低气血 || 1);
-    const foeMin = Math.max(minByRule, prevFoeHp - verdict.敌方扣血[1]);
-    const foeMax = Math.max(foeMin, prevFoeHp - verdict.敌方扣血[0]);
-    const rawFoeHp = curOpp ? getHp(curOpp) : getHp(curLinked);
-    if (rawFoeHp < foeMin || rawFoeHp > foeMax) {
-      const fixedFoe = clampN(rawFoeHp, foeMin, foeMax);
-      if (curOpp) setHp(curOpp, fixedFoe);
-      if (curLinked) setHp(curLinked, fixedFoe);
-      log.push(`敌方「${oppName}」气血越出裁决区间［${foeMin}～${foeMax}］：已从 ${rawFoeHp} 修正为 ${fixedFoe}`);
-    }
-  }
-
-  // 5. 一次性杀器库存核销与耗空魂力代价、凡人超神器反噬
-  const wp = verdict.使用杀器;
+  // 玩家主动在战术面板选定「底牌杀器」且本轮确实开打时，若 AI 漏扣库存则顺手核销 1 枚
+  const wp = verdict.主动杀器 ? verdict.使用杀器 : null;
   if (wp) {
     if (wp.库存路径 === '定装炮弹') {
       const prevCnt = (prevH.装备 && prevH.装备.定装炮弹 && prevH.装备.定装炮弹[wp.名称] && prevH.装备.定装炮弹[wp.名称].数量) || 0;
@@ -1806,7 +1755,6 @@ function guardBattle(prev, next, verdict) {
       if (curSh && curSh.数量 >= prevCnt && prevCnt > 0) {
         curSh.数量 = prevCnt - 1;
         if (curSh.数量 <= 0) delete H.装备.定装炮弹[wp.名称];
-        log.push(`自动核销本轮动用的定装炮弹「${wp.名称}」×1`);
       }
     } else if (wp.库存路径 === '行囊') {
       const prevCnt = (prev && prev.行囊 && prev.行囊[wp.名称] && prev.行囊[wp.名称].数量) || 0;
@@ -1814,63 +1762,22 @@ function guardBattle(prev, next, verdict) {
       if (curIt && curIt.数量 >= prevCnt && prevCnt > 0) {
         curIt.数量 = prevCnt - 1;
         if (curIt.数量 <= 0) delete next.行囊[wp.名称];
-        log.push(`自动核销本轮动用的暗器「${wp.名称}」×1`);
       }
     }
     if (wp.耗空魂力 && H.资源 && H.资源.魂力 > 0) {
       H.资源.魂力 = 0;
-      log.push(`「${wp.名称}」耗尽全身魂力：主角魂力已归零（魂力枯竭）`);
-    }
-  }
-  const back = H.战力 && H.战力.超神器负荷;
-  if (back && B.交战中) {
-    const afterBack = Math.max(1, getHp(H) - back.每轮扣气血);
-    if (getHp(H) > afterBack && curHeroHp >= prevHeroHp) {
-      setHp(H, afterBack);
-      log.push(`${back.说明}（气血 -${back.每轮扣气血}）`);
     }
   }
 
-  // 6. 更新回合、蓄势与脱身成功自动收战，盖上不可伪造的脚本裁决章
-  if (verdict.档位 === '脱身成功') {
-    B.交战中 = false;
-    B.对手 = {};
-    B.回合 = 0;
-    B.蓄势 = 0;
-  } else if (B.交战中) {
+  if (B.交战中) {
     B.回合 = verdict.回合;
     B.蓄势 = verdict.下轮蓄势 || 0;
   } else {
     B.回合 = 0;
     B.蓄势 = 0;
   }
-  B.战术 = null;
-  const stamped = copy(verdict);
-  stamped.拦截 = log.slice();
-  B.裁决 = stamped;
-  if (log.length && typeof sbcNote === 'function') {
-    for (const item of log) sbcNote(`【战斗裁决把关】${item}，下一轮正文须按修正后的真实状态承接。`);
-  }
-  return log.length ? log : null;
-}
-
-/** 第 4 道铁闸辅助：检测 <content> 正文是否出现严重违背本轮裁决单的口胡字眼 */
-function detectProseBattleViolation(proseText, verdict) {
-  if (!verdict || !proseText) return [];
-  const text = String(proseText);
-  const issues = [];
-  if (!verdict.允许击杀 && verdict.敌方名) {
-    const esc = verdict.敌方名.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-    const killRe = new RegExp(`(?:${esc}[^。！？\\n]{0,18}(?:当场毙命|生机断绝|魂飞魄散|灰飞烟灭|轰杀成渣|尸骨无存|倒地气绝|陨落身死|彻底断气))|(?:(?:斩杀|击毙|轰杀|抹杀)了?[^。！？\\n]{0,8}${esc})`, 'u');
-    if (killRe.test(text)) issues.push(`正文疑似写死「${verdict.敌方名}」（本轮裁决【${verdict.档位}】禁止击杀）`);
-  }
-  if (verdict.模式 === '遭遇立档' && /成功吸收了?.*魂环|魂环缓缓升起并融/u.test(text)) {
-    issues.push('遭遇立档首轮疑似直接越过战斗吸收魂环');
-  }
-  if ((verdict.档位 === '受挫挂彩' || verdict.档位 === '溃败重创') && /毫发无伤地?击溃|一招秒杀|摧枯拉朽般击败/u.test(text)) {
-    issues.push(`本轮裁决为【${verdict.档位}】，正文却出现单方面碾压获胜描写`);
-  }
-  return issues;
+  B.裁决 = JSON.parse(JSON.stringify(verdict));
+  return null;
 }
 
 // 斗罗魂环色板：魂环颜色（变量里的 魂环颜色）→ 实际画出来的颜色。ZOD、状态栏、正文、小手机共用这一份。
@@ -2066,7 +1973,7 @@ function createRingPalette() {
 }
 
 /* 宗门与血脉数据表：由 源码/build.py 从 宗门血脉成就/gemini交付/ 自动生成，勿手改（只去掉了考据字段，数值原样）。 */
-const SBC = {"设施":{"冥想聚灵室":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"魂力等级40以下门人在此闭关1外界月折算1.15月修炼进度。","建造":1000,"工期":15,"维护":40,"积累":1},{"级":2,"效果":"魂力等级50以下门人在此闭关1外界月折算1.25月修炼进度。","建造":2500,"工期":30,"维护":90,"积累":2},{"级":3,"效果":"魂力等级60以下门人在此闭关1外界月折算1.35月进度，冥想回魂力加快20%。","建造":5500,"工期":50,"维护":180,"积累":3},{"级":4,"效果":"魂力等级70以下门人在此闭关1外界月折算1.5月进度，吸收魂环心魔风险小幅降低。","建造":11000,"工期":75,"维护":350,"积累":5},{"级":5,"效果":"魂力等级80以下门人在此闭关1外界月折算1.65月进度，魂圣凝聚魂核成功率提升10%。","建造":22000,"工期":110,"维护":680,"积累":8}]},"拟态修炼场·冰火极境":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"冥想聚灵室","等级":2},"等级":[{"级":1,"效果":"冰火属性门人（魂力等级50以下）闭关1外界月折算1.3月进度，其余淬体气血恢复加快10%。","建造":4000,"工期":35,"维护":160,"积累":2},{"级":2,"效果":"冰火属性门人（魂力等级60以下）闭关1外界月折算1.45月进度，体魄抗寒抗火小幅增强。","建造":8500,"工期":60,"维护":320,"积累":4},{"级":3,"效果":"冰火属性门人（魂力等级70以下）闭关1外界月折算1.6月进度，上限年限内吸收魂环爆体风险降15%。","建造":18000,"工期":90,"维护":620,"积累":6},{"级":4,"效果":"冰火属性门人（魂力等级80以下）闭关1外界月折算1.8月进度，服食仙草药力吸收率增15%。","建造":36000,"工期":130,"维护":1150,"积累":9},{"级":5,"效果":"冰火属性门人（魂力等级90以下）闭关1外界月折算2.0月进度，冲击双魂核稳固度提升15%。","建造":70000,"工期":180,"维护":2100,"积累":14}]},"拟态修炼场·千钧重力室":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"冥想聚灵室","等级":1},"等级":[{"级":1,"效果":"2倍重力：魂力等级45以下强攻防御及本体武魂门人闭关1月折算1.25月进度。","建造":2800,"工期":25,"维护":110,"积累":2},{"级":2,"效果":"4倍重力：魂力等级55以下对应门人闭关1月折算1.4月进度，吸收第一二魂环冲击风险降10%。","建造":6000,"工期":45,"维护":220,"积累":3},{"级":3,"效果":"6倍重力：魂力等级70以下对应门人闭关1月折算1.55月进度，体魄抗击打韧性显著提升。","建造":13000,"工期":75,"维护":450,"积累":5},{"级":4,"效果":"10倍重力：魂力等级80以下对应门人闭关1月折算1.75月进度，吸收高阶魂环肉身抗冲击力与契合度增15%。","建造":26000,"工期":110,"维护":880,"积累":8},{"级":5,"效果":"15倍重力：魂力等级90以下对应门人闭关1月折算1.95月进度，本体武魂二次觉醒契机微增。","建造":50000,"工期":150,"维护":1650,"积累":12}]},"拟态修炼场·深海重压池":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"冥想聚灵室","等级":2},"等级":[{"级":1,"效果":"水属性及海魂师门人（魂力等级50以下）闭关1月折算1.3月进度。","建造":3200,"工期":30,"维护":120,"积累":2},{"级":2,"效果":"水属性门人（魂力等级60以下）闭关1月折算1.45月进度，魂力运转滞涩抗性提升。","建造":6800,"工期":50,"维护":250,"积累":3},{"级":3,"效果":"水属性门人（魂力等级70以下）闭关1月折算1.6月进度，持续作战魂力消耗降低5%。","建造":14500,"工期":80,"维护":500,"积累":5},{"级":4,"效果":"水属性门人（魂力等级80以下）闭关1月折算1.75月进度，抗击冲击波与重压能力增强。","建造":29000,"工期":115,"维护":960,"积累":8},{"级":5,"效果":"水属性门人（魂力等级90以下）闭关1月折算1.95月进度，领悟水系自创战技效率提升20%。","建造":56000,"工期":160,"维护":1800,"积累":12}]},"拟态修炼场·九霄雷霆崖":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"冥想聚灵室","等级":2},"等级":[{"级":1,"效果":"雷属性门人（魂力等级50以下）闭关1月折算1.3月进度，非雷系慎入防雷伤。","建造":3600,"工期":30,"维护":140,"积累":2},{"级":2,"效果":"雷属性门人（魂力等级60以下）闭关1月折算1.45月进度，麻痹抗性小幅提升。","建造":7600,"工期":55,"维护":280,"积累":4},{"级":3,"效果":"雷属性门人（魂力等级70以下）闭关1月折算1.6月进度，雷系攻击魂技爆发力微增。","建造":16000,"工期":85,"维护":560,"积累":6},{"级":4,"效果":"雷属性门人（魂力等级80以下）闭关1月折算1.8月进度，雷霆淬体使肉身抗伤韧性稳固提升。","建造":32000,"工期":120,"维护":1050,"积累":9},{"级":5,"效果":"雷属性门人（魂力等级90以下）闭关1月折算2.0月进度，冲击毁灭或雷系极致属性契机微增。","建造":62000,"工期":170,"维护":1950,"积累":13}]},"拟态修炼场·极北玄冰窟":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"冥想聚灵室","等级":2},"等级":[{"级":1,"效果":"冰属性门人（魂力等级50以下）闭关1月折算1.3月进度，平复心浮气躁。","建造":3400,"工期":30,"维护":130,"积累":2},{"级":2,"效果":"冰属性门人（魂力等级60以下）闭关1月折算1.45月进度，精神杂念干扰降低。","建造":7200,"工期":50,"维护":260,"积累":3},{"级":3,"效果":"冰属性门人（魂力等级70以下）闭关1月折算1.6月进度，寒毒反噬概率降低15%。","建造":15000,"工期":80,"维护":520,"积累":5},{"级":4,"效果":"冰属性门人（魂力等级80以下）闭关1月折算1.8月进度，吸收冰系魂环与魂灵契合度提升。","建造":30000,"工期":115,"维护":980,"积累":8},{"级":5,"效果":"冰属性门人（魂力等级90以下）闭关1月折算1.95月进度，极致之冰门人亦享1.4倍修炼速度。","建造":58000,"工期":160,"维护":1850,"积累":12}]},"拟态修炼场·烈阳熔岩窟":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"冥想聚灵室","等级":2},"等级":[{"级":1,"效果":"火及至阳属性门人（魂力等级50以下）闭关1月折算1.3月进度。","建造":3400,"工期":30,"维护":130,"积累":2},{"级":2,"效果":"火及至阳属性门人（魂力等级60以下）闭关1月折算1.45月进度，驱除体内阴寒暗伤。","建造":7200,"工期":50,"维护":260,"积累":3},{"级":3,"效果":"火及至阳属性门人（魂力等级70以下）闭关1月折算1.6月进度，邪火躁动压制效果显著。","建造":15000,"工期":80,"维护":520,"积累":5},{"级":4,"效果":"火及至阳属性门人（魂力等级80以下）闭关1月折算1.8月进度，锻造师在此地火借力更省魂力。","建造":30000,"工期":115,"维护":980,"积累":8},{"级":5,"效果":"火及至阳属性门人（魂力等级90以下）闭关1月折算1.95月进度，极致之火门人亦享1.4倍进度。","建造":58000,"工期":160,"维护":1850,"积累":12}]},"九重试炼塔":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":7,"前置":{"位阶":"地方豪强"},"等级":[{"级":1,"效果":"开放前2层（大魂师级试炼）：30级以下门人实战历练魂技熟练度提升加快15%。","建造":4500,"工期":40,"维护":150,"积累":2},{"级":2,"效果":"开放第3层（魂尊级试炼）：40级以下门人魂技衔接演练效率增20%，突破小瓶颈更顺畅。","建造":9000,"工期":60,"维护":300,"积累":4},{"级":3,"效果":"开放第4层（魂宗级试炼）：50级以下门人团队配合默契提升，组合技磨合期缩短20%。","建造":16000,"工期":85,"维护":520,"积累":6},{"级":4,"效果":"开放第5层（魂王级试炼）：60级以下门人越阶抗压演练，实战中心神动摇率降低。","建造":28000,"工期":115,"维护":880,"积累":8},{"级":5,"效果":"开放第6层（魂帝级试炼）：70级以下门人打磨武魂真身前序感悟，70级关口感悟加快15%。","建造":46000,"工期":150,"维护":1400,"积累":11},{"级":6,"效果":"开放第7至8层（魂圣魂斗罗试炼）：90级以下门人模拟强敌压迫，武魂融合技契合度易精进。","建造":75000,"工期":200,"维护":2200,"积累":15},{"级":7,"效果":"九层全开（封号级幻阵）：95级以下门人印证领域与绝学，冲击封号斗罗心境关成功率增15%。","建造":120000,"工期":260,"维护":3500,"积累":20}]},"地脉灵泉眼":{"类别":"修炼","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"千年以下族中魂兽在此栖息1外界年折算1.3年修为年限增长。","建造":1200,"工期":20,"维护":45,"积累":2},{"级":2,"效果":"万年以下族中魂兽栖息1外界年折算1.45年修为年限增长，轻伤自愈加快。","建造":3000,"工期":40,"维护":110,"积累":3},{"级":3,"效果":"五万年以下族中魂兽栖息1外界年折算1.6年修为年限增长，气血亏空恢复加快25%。","建造":7000,"工期":70,"维护":240,"积累":5},{"级":4,"效果":"十万年以下族中魂兽栖息1外界年折算1.8年修为年限增长，冲击万年关口稳固度提升。","建造":16000,"工期":110,"维护":520,"积累":8},{"级":5,"效果":"十万年及以上凶兽亦可借泉温养本源，全族渡十万年天劫前元气充盈度提升15%。","建造":36000,"工期":160,"维护":1100,"积累":13}]},"万兽试炼谷":{"类别":"修炼","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"地脉灵泉眼","等级":2},"等级":[{"级":1,"效果":"百年至千年族兽入谷搏杀磨砺，魂兽技实战熟练度与扑击凶性提升15%。","建造":2600,"工期":30,"维护":90,"积累":2},{"级":2,"效果":"万年以下族兽入谷淬炼鳞甲筋骨，物理抗打击与抗属性侵蚀能力小幅增强。","建造":5800,"工期":55,"维护":200,"积累":4},{"级":3,"效果":"五万年以下族兽模拟绝境厮杀，濒死激发潜能概率微增，突破万年瓶颈更稳。","建造":13000,"工期":85,"维护":420,"积累":6},{"级":4,"效果":"引劫雷余韵淬体，十万年大限将至的族兽在此备劫可降低10%天劫重创率。","建造":28000,"工期":125,"维护":880,"积累":9},{"级":5,"效果":"凶兽威压与天雷交织，族兽渡十万年及二十万年天劫硬抗生机提升15%（不免天劫）。","建造":58000,"工期":175,"维护":1750,"积累":14}]},"百草灵药园":{"类别":"药园","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"可培育十年药龄灵草，门人日常轻伤休养时间缩短15%，供应丹坊基础药材。","建造":1200,"工期":20,"维护":45,"积累":1},{"级":2,"效果":"可培育百年药龄灵草，宗门药浴汤剂充足，30级以下门人固本修炼微幅加快。","建造":2800,"工期":35,"维护":100,"积累":2},{"级":3,"效果":"可培育五百年药龄佳品灵草，重伤门人驻地疗养恢复速度提升25%。","建造":6200,"工期":60,"维护":210,"积累":4},{"级":4,"效果":"可培育千年药龄珍稀灵草，炼制培元固魂丹药成丹品质提高一成。","建造":13500,"工期":90,"维护":440,"积累":6},{"级":5,"效果":"灵土肥沃可温养近万年药王，每年有小概率催熟一株高药龄奇草入公库物资。","建造":28000,"工期":130,"维护":880,"积累":9}]},"仙草药园":{"类别":"药园","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"百草灵药园","等级":3},"等级":[{"级":1,"效果":"锁住移植仙品药性不流失，千年药龄奇草在此1外界年折算2年药龄生长。","建造":8000,"工期":50,"维护":300,"积累":4},{"级":2,"效果":"万年以下灵草仙苗1外界年折算3年药龄生长，采摘入药保留九成以上精华。","建造":18000,"工期":85,"维护":650,"积累":7},{"级":3,"效果":"可同时温养多株万年仙品药草，门人服食仙草洗髓改善先天魂力或体魄更稳妥。","建造":38000,"工期":130,"维护":1300,"积累":11},{"级":4,"效果":"万年仙品1外界年折算5年药龄生长，可孕育仙草分株种子留存宗门底蕴。","建造":75000,"工期":190,"维护":2500,"积累":16},{"级":5,"效果":"十万年仙草亦可安稳扎根产生灵智而不散本源，仙草旁闭关者修炼速度增30%。","建造":140000,"工期":260,"维护":4500,"积累":22}]},"古树聚灵圃":{"类别":"药园","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"聚拢林间生机，领地百年灵果朱果熟期缩短20%，幼兽体质微增。","建造":1400,"工期":20,"维护":50,"积累":2},{"级":2,"效果":"千年伴生灵植成活率大增，植物系与草食系族兽修为年限增长加快15%。","建造":3200,"工期":40,"维护":115,"积累":3},{"级":3,"效果":"古木垂落生命露华，重伤濒死族兽在树下休养气血恢复速度提升35%。","建造":7200,"工期":70,"维护":250,"积累":5},{"级":4,"效果":"可孕育万年药龄天材地宝，植物系魂兽在此冲击十万年瓶颈成功率增10%。","建造":16500,"工期":110,"维护":540,"积累":8},{"级":5,"效果":"古树冠盖十里生机如海，全族魂兽寿元损耗小幅延缓，伴生奇珍品质跃升。","建造":38000,"工期":160,"维护":1150,"积累":13}]},"百炼锻造坊":{"类别":"锻造","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"可提纯凡铁铸造制式兵刃，1至2级师级锻造师门人日常练锤效率增15%。","建造":1200,"工期":20,"维护":50,"积累":1},{"级":2,"效果":"炉温稳定支撑百锻上品，门人冲击3级大师级（千锻准入）成功率提升10%。","建造":2800,"工期":35,"维护":110,"积累":2},{"级":3,"效果":"配备稀有金属锻造台，3至4级锻造师打出千锻有灵（一品）概率提升15%。","建造":6500,"工期":60,"维护":240,"积累":4},{"级":4,"效果":"引地心真火入炉，5至6级宗匠门人进行灵锻与双金属融锻损耗降低20%。","建造":14000,"工期":90,"维护":500,"积累":6},{"级":5,"效果":"宗匠圣匠级重型工坊，7级圣匠魂锻成功率提升10%，打造神兵利器品质稳固。","建造":30000,"工期":130,"维护":1000,"积累":10}]},"机括暗器坊":{"类别":"锻造","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"百炼锻造坊","等级":1},"等级":[{"级":1,"效果":"可批量打制袖箭、飞蝗石与柳叶刀等手法暗器，门人暗器演练损耗减半。","建造":2000,"工期":25,"维护":80,"积累":2},{"级":2,"效果":"具备板晶发金加工精度，可组装无声袖箭、紧背花装弩与基础机括箭匣。","建造":4500,"工期":45,"维护":180,"积累":3},{"级":3,"效果":"流水精制诸葛神弩与蝠翼轮回零件，30级以下门人佩弩实战越阶自保力大增。","建造":10000,"工期":75,"维护":380,"积累":5},{"级":4,"效果":"可研制子母追魂夺命胆、孔雀翎级高精密机括暗器，成品破防精度提升15%。","建造":22000,"工期":110,"维护":780,"积累":8},{"级":5,"效果":"暗器巅峰秘坊，支撑佛怒唐莲或暴雨梨花针级绝世暗器部件精加工（须图纸材料齐备）。","建造":46000,"工期":155,"维护":1550,"积累":12}]},"斗铠工坊":{"类别":"锻造","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":5,"前置":{"设施":"百炼锻造坊","等级":3},"等级":[{"级":1,"效果":"支撑一字斗铠（全千锻）设计、制作与修理，门人首套一字斗铠契合度起步增5%。","建造":6000,"工期":45,"维护":240,"积累":3},{"级":2,"效果":"支撑千锻一品有灵融合式一字斗铠及二字斗铠（全灵锻）部件铭刻，废件率降15%。","建造":13500,"工期":75,"维护":520,"积累":5},{"级":3,"效果":"支撑二字斗铠成套组装与战损精修，门人温养斗铠提升契合度速度加快20%。","建造":28000,"工期":110,"维护":1050,"积累":8},{"级":4,"效果":"配备圣匠级铭刻台，支撑三字斗铠（全魂锻）制作，斗铠领域激发稳定性提升。","建造":56000,"工期":155,"维护":2000,"积累":12},{"级":5,"效果":"神匠级辅助阵台，支撑四字斗铠（天锻或神锻）雏形塑形与三字升四字重刻法阵。","建造":105000,"工期":210,"维护":3600,"积累":17}]},"神级斗铠孕养台":{"类别":"锻造","适用":["宗门","家族","门派","学院"],"部":["斗4"],"最高等级":3,"前置":{"设施":"斗铠工坊","等级":4},"等级":[{"级":1,"效果":"辅助99级极限斗罗门人温养四字斗铠向五字蜕变，蕴养周期缩短15%（不破硬门槛）。","建造":90000,"工期":180,"维护":3200,"积累":14},{"级":2,"效果":"辅助四融以上神锻金属与斗铠融合，极限及神级门人五字斗铠契合度提升15%。","建造":150000,"工期":240,"维护":5200,"积累":19},{"级":3,"效果":"引聚浩瀚元气辅助百级以上神级门人以神识神力孕养六字斗铠完成终极进化。","建造":240000,"工期":300,"维护":8000,"积累":26}]},"神匠融锻炉":{"类别":"锻造","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":5,"前置":{"设施":"斗铠工坊","等级":2},"等级":[{"级":1,"效果":"辅助双金属融锻，5至6级宗匠门人融锻融合度平均提升3%至5%。","建造":8000,"工期":50,"维护":320,"积累":4},{"级":2,"效果":"辅助三金属融锻与创生灵锻，有灵合金成型率提升15%。","建造":18000,"工期":85,"维护":700,"积累":6},{"级":3,"效果":"支撑7至8级圣匠进行魂锻层次融锻，大幅降低稀有金属炸炉损毁风险。","建造":38000,"工期":130,"维护":1450,"积累":10},{"级":4,"效果":"引动天地元素共鸣，9级神匠在此施行天锻或神锻时气血反噬与休养期缩短25%。","建造":78000,"工期":185,"维护":2800,"积累":15},{"级":5,"效果":"可承载多元稀有金属圣品融锻，为顶层高阶斗铠及准神级兵甲提供核心母材。","建造":145000,"工期":250,"维护":5000,"积累":21}]},"魂导工坊":{"类别":"魂导","适用":["宗门","家族","门派","学院"],"部":["斗2","神界","英雄","斗3","斗4"],"最高等级":6,"前置":null,"等级":[{"级":1,"效果":"可试制1至2级近战远程魂导器，门人练习基础核心法阵铭刻材料损耗降15%。","建造":2600,"工期":25,"维护":100,"积累":2},{"级":2,"效果":"可研制3至4级魂导器（含基础飞行与储物魂导器），魂导师考核通过率增15%。","建造":6000,"工期":45,"维护":230,"积累":3},{"级":3,"效果":"可研制5至6级攻击防御魂导器，门人铭刻复合法阵精神力消耗降低10%。","建造":13500,"工期":75,"维护":500,"积累":5},{"级":4,"效果":"可研制7级重型魂导器与高阶无敌护罩，联动测试安全性大幅提升。","建造":28000,"工期":115,"维护":1050,"积累":8},{"级":5,"效果":"明德堂级高阶实验室，支撑8至9级封号级魂导器研发（须对应修为魂导师主持）。","建造":58000,"工期":165,"维护":2100,"积累":13},{"级":6,"效果":"顶尖魂导枢机房，辅助95级以上大宗师参研十级本命魂导器或正向循环源泉核心。","建造":110000,"工期":230,"维护":4000,"积累":19}]},"定装魂导试验场":{"类别":"魂导","适用":["宗门","家族","门派","学院"],"部":["斗2","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"魂导工坊","等级":3},"等级":[{"级":1,"效果":"安全试射1至3级定装魂导炮弹与诸葛神弩炮，炸膛误伤门人风险降低50%。","建造":5500,"工期":40,"维护":220,"积累":3},{"级":2,"效果":"可测试4至5级定装炮弹及定装干扰弹，远程弹道校准精度提升15%。","建造":12500,"工期":70,"维护":480,"积累":5},{"级":3,"效果":"重型缓冲结界可承受6至7级定装魂导炮弹试爆，定装发射架装填效率提升。","建造":27000,"工期":110,"维护":1000,"积累":8},{"级":4,"效果":"绝密深层靶场，支撑8级定装魂导炮弹及子母追魂高阶机括炮弹定型。","建造":56000,"工期":160,"维护":2050,"积累":12},{"级":5,"效果":"战略级防爆试验区，可安全研发校准9级高阶定装魂导炮弹核心法阵与引信。","建造":115000,"工期":220,"维护":4200,"积累":18}]},"机甲工坊":{"类别":"魂导","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":5,"前置":{"设施":"魂导工坊","等级":2},"等级":[{"级":1,"效果":"可整备保养白级练习机甲与黄级制式机甲，门人机甲基础驾驶入门周期缩短20%。","建造":5000,"工期":40,"维护":200,"积累":3},{"级":2,"效果":"可按门人武魂定制改装紫级专属机甲，机甲战损大修工费降低25%。","建造":12000,"工期":70,"维护":460,"积累":5},{"级":3,"效果":"支撑魂帝灵海境以上门人调试黑级超级机甲，魂灵与机甲中枢协同率提升15%。","建造":26000,"工期":105,"维护":980,"积累":8},{"级":4,"效果":"大师级重装机库，辅助八环以上门人亲手锻刻红级（神级）机甲部件与双甲流外挂。","建造":55000,"工期":155,"维护":2000,"积累":13},{"级":5,"效果":"顶级机甲研发中枢，红级（神级）机甲核心过载耐受度与魂灵融合协同率增15%。","建造":108000,"工期":215,"维护":3900,"积累":18}]},"虚拟战网舱室":{"类别":"魂导","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":5,"前置":{"设施":"魂导工坊","等级":1},"等级":[{"级":1,"效果":"基础模拟舱：门人零肉身伤亡切磋魂技与机甲操控，实战临场经验稳步增长。","建造":3800,"工期":25,"维护":150,"积累":2},{"级":2,"效果":"痛觉拟真30%：还原各类地形与魂兽习性，门人越阶对敌应变与闪避技巧提升。","建造":8200,"工期":45,"维护":320,"积累":4},{"级":3,"效果":"多舱联机战术室：支持7人战队合练阵型与组合技，团队战术磨合效率提升30%。","建造":17500,"工期":75,"维护":660,"积累":6},{"级":4,"效果":"高精度精神接驳：锤炼门人灵通至灵海境精神力控制微操（战败出局仅轻微扣精神）。","建造":36000,"工期":115,"维护":1350,"积累":9},{"级":5,"效果":"全息主脑阵列：可全真推演封号级团战、百台机甲编队协同与大规模攻防战术。","建造":72000,"工期":160,"维护":2600,"积累":14}]},"藏经阁":{"类别":"藏经","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":6,"前置":null,"等级":[{"级":1,"效果":"收录常见魂兽图鉴，门人猎杀或挑选第一二魂环匹配度提高，功法初学速度增10%。","建造":1500,"工期":25,"维护":50,"积累":2},{"级":2,"效果":"完备武魂拟态理论卷宗，门人修习宗门功法熟练度晋升速度提升20%。","建造":3600,"工期":45,"维护":120,"积累":4},{"级":3,"效果":"设内阁秘卷室，长老与核心门人闭关参研时每年可补全残缺宗门功法完整度2至5点。","建造":8000,"工期":75,"维护":260,"积累":6},{"级":4,"效果":"历代封号手札齐备，门人冲击魂圣武魂真身与自创战技领悟效率提升25%。","建造":18000,"工期":110,"维护":550,"积累":10},{"级":5,"效果":"玉简魂导秘藏，宗门功法传承在跨部万年结算时遗失损耗率额外降低15%。","建造":38000,"工期":155,"维护":1150,"积累":15},{"级":6,"效果":"万卷渊薮阁，门人功法修至精通与入微门槛降低，每年稳定厚植高额宗门底蕴。","建造":76000,"工期":210,"维护":2300,"积累":22}]},"观星推演台":{"类别":"藏经","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"藏经阁","等级":2},"等级":[{"级":1,"效果":"灵通境（精神力500点以下）门人夜观冥想，精神力点数日常增长加快15%。","建造":3000,"工期":30,"维护":110,"积累":2},{"级":2,"效果":"灵海境（5000点以下）门人精神之海凝练加快20%，精神属性武魂门人额外增5%。","建造":6800,"工期":55,"维护":240,"积累":4},{"级":3,"效果":"双人或多人在台合演武魂互补气机，武魂融合技契合度打磨速度提升25%。","建造":15000,"工期":85,"维护":500,"积累":6},{"级":4,"效果":"辅助门人冲击灵渊境（5000点）关口，抵御幻境反噬与精神震荡恢复加快30%。","建造":32000,"工期":125,"维护":1020,"积累":9},{"级":5,"效果":"星辉引魂大阵，灵域境（20000点）自生精神领域感悟契机微增，推演绝学事半功倍。","建造":65000,"工期":175,"维护":2000,"积累":14}]},"魂导图谱库":{"类别":"藏经","适用":["宗门","家族","门派","学院"],"部":["斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"藏经阁","等级":2},"等级":[{"级":1,"效果":"收录1至3级标准法阵图谱，门人兼修魂导师或设计师入门时间缩短20%。","建造":2800,"工期":25,"维护":100,"积累":2},{"级":2,"效果":"收录4至6级复合法阵与稀有金属配比表，研制新式魂导器试错成本降15%。","建造":6500,"工期":50,"维护":230,"积累":4},{"级":3,"效果":"收录7级高阶联动核心法阵图谱，门人研制高阶攻击与护身魂导器效率增20%。","建造":14500,"工期":80,"维护":480,"积累":6},{"级":4,"效果":"珍藏8至9级古法回路与精密合金配比秘卷，跨部结算时科技图谱留存率额外增15%。","建造":31000,"工期":120,"维护":980,"积累":10},{"级":5,"效果":"宗门最高技术密档库，支撑门人逆向拆解缴获魂导重器并转化为自研图谱。","建造":64000,"工期":165,"维护":1950,"积累":15}]},"山门哨戒阵":{"类别":"护宗","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"外围暗桩巡防，可提前发觉魂尊以下潜入者，有效阻滞寻常盗匪夜袭。","建造":800,"工期":15,"维护":30,"积累":1},{"级":2,"效果":"布设机括陷阱与迷雾毒障，魂王以下强闯山门将受轻伤迟滞。","建造":2000,"工期":30,"维护":75,"积累":2},{"级":3,"效果":"联动烽火传讯与测魂阵纹，魂帝以下隐匿潜行有六成概率被当场识破。","建造":4800,"工期":50,"维护":170,"积累":3},{"级":4,"效果":"天险铁索锁道，守山门人依托山门险要对魂圣级来敌占「地利」越级条件。","建造":10500,"工期":80,"维护":360,"积累":5},{"级":5,"效果":"重重暗哨锁山，魂斗罗以下难以无声潜入，遭遇突袭时可争取从容撤离时间。","建造":22000,"工期":115,"维护":720,"积累":7}]},"护宗大阵":{"类别":"护宗","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":7,"前置":{"位阶":"地方豪强"},"等级":[{"级":1,"效果":"开启阵幕抵御魂帝级强攻，阵内守山门人持续作战魂力消耗降低10%。","建造":5000,"工期":45,"维护":200,"积累":3},{"级":2,"效果":"地脉光幕合拢可抵御魂圣级围攻，来犯之敌在阵内身法速度与感知受限。","建造":11000,"工期":70,"维护":420,"积累":5},{"级":3,"效果":"可正面硬抗魂斗罗强攻，守山一方自动占据「地利」越级条件。","建造":22000,"工期":100,"维护":820,"积累":7},{"级":4,"效果":"可阻挡初入封号斗罗（91至94级）一时三刻，动用底蕴催动可反震重创来敌。","建造":42000,"工期":140,"维护":1500,"积累":10},{"级":5,"效果":"可抵御95级超级斗罗猛攻，阵内守军当前等效等级视作临时+3（不破99）。","建造":75000,"工期":190,"维护":2600,"积累":14},{"级":6,"效果":"多名封号斗罗主持阵眼时，大阵光壁可正面抗衡99级极限斗罗猛烈轰击。","建造":130000,"工期":250,"维护":4400,"积累":19},{"级":7,"效果":"准神级覆山壁垒，耗底蕴超负荷运转可硬接准神层次全力一击而不破山门。","建造":210000,"工期":320,"维护":7000,"积累":25}]},"魂导炮台防线":{"类别":"护宗","适用":["宗门","家族","门派","学院"],"部":["斗2","英雄","斗3","斗4"],"最高等级":6,"前置":{"设施":"魂导工坊","等级":2},"等级":[{"级":1,"效果":"3级魂导射线塔群交叉齐射，正面压制魂宗级以下敌军集群冲锋。","建造":4500,"工期":35,"维护":180,"积累":2},{"级":2,"效果":"列装改良诸葛神弩炮阵，可密集攒射威胁魂帝级强敌与低空飞行魂导师。","建造":10000,"工期":60,"维护":400,"积累":4},{"级":3,"效果":"6级高能魂导炮配城防联动护罩，阻截魂圣级强敌突袭并分摊轰击伤害。","建造":22000,"工期":95,"维护":850,"积累":6},{"级":4,"效果":"7级远程重炮覆盖五公里防区，重创魂斗罗及高阶飞行魂导师编队。","建造":46000,"工期":135,"维护":1700,"积累":10},{"级":5,"效果":"8级定装发射井与九级护罩中枢联动，可正面威慑并阻遏封号斗罗兵锋。","建造":92000,"工期":190,"维护":3300,"积累":15},{"级":6,"效果":"9级主炮坐镇（高阶炮弹另备），全力齐射之威堪比超级至极限斗罗出手。","建造":170000,"工期":250,"维护":6000,"积累":21}]},"领地守护结界":{"类别":"护宗","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":6,"前置":null,"等级":[{"级":1,"效果":"浓雾迷踪障眼，魂尊以下人类猎魂小队误入领地十有八九迷途退出。","建造":1000,"工期":20,"维护":40,"积累":2},{"级":2,"效果":"毒瘴或寒雾弥漫侵蚀，魂王以下猎魂团闯入每刻持续损耗魂力与体力。","建造":2600,"工期":40,"维护":100,"积累":3},{"级":3,"效果":"群兽气机共鸣示警，魂圣以下踏足领地即刻暴露并受「地利」压制。","建造":6200,"工期":70,"维护":230,"积累":5},{"级":4,"效果":"十万年威压幻阵覆盖，初入封号斗罗孤身闯入亦难锁定核心主巢方位。","建造":14500,"工期":105,"维护":500,"积累":8},{"级":5,"效果":"凶兽本源烙印护持，隔绝远距探测，正面协助族兽抵御超级斗罗级猎杀。","建造":32000,"工期":150,"维护":1050,"积累":12},{"级":6,"效果":"生命核心级禁区壁垒，耗底蕴可引动万兽潮汐反扑99级极限斗罗强敌。","建造":68000,"工期":210,"维护":2200,"积累":18}]},"魂兽园":{"类别":"兽园","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","斗3","斗4"],"最高等级":5,"前置":{"位阶":"地方豪强"},"等级":[{"级":1,"效果":"圈养十年级常见魂兽，新入门孩童辨识魂兽弱点与实战胆魄训练效率增15%。","建造":2200,"工期":30,"维护":90,"积累":1},{"级":2,"效果":"圈养百年级魂兽，持续提供魂兽血肉药膳食材，门人日常气血恢复微增（不直给魂环）。","建造":5000,"工期":55,"维护":200,"积累":3},{"级":3,"效果":"栖息千年级珍稀亚种魂兽，兽武魂门人观摩同源魂兽形神，魂技领悟加快20%。","建造":11500,"工期":85,"维护":440,"积累":5},{"级":4,"效果":"生态稳固可栖养近万年异兽，长期善待喂养时偶有寿终魂兽自愿与门人缔结契约。","建造":25000,"工期":125,"维护":920,"积累":8},{"级":5,"效果":"小位面级生态秘苑，濒危魂兽繁衍栖息，提升宗门与自然派魂兽势力交好概率。","建造":52000,"工期":175,"维护":1850,"积累":12}]},"魂灵塔":{"类别":"兽园","适用":["宗门","家族","门派","学院"],"部":["斗2","斗3","斗4"],"最高等级":6,"前置":{"位阶":"一方名门"},"等级":[{"级":1,"效果":"可温养十年白色与百年黄色魂灵残魂不散，门人融合低阶魂灵契合度提升10%。","建造":5000,"工期":40,"维护":200,"积累":3},{"级":2,"效果":"可温养千年紫色魂灵，灵通境门人融合魂灵时精神力排斥反应降低15%。","建造":11500,"工期":70,"维护":440,"积累":5},{"级":3,"效果":"可长期寄养万年黑色魂灵，门人魂灵受损休眠时在塔内恢复速度加快30%。","建造":25000,"工期":105,"维护":920,"积累":8},{"级":4,"效果":"高阶传灵法阵：自愿契约的魂兽与门人缔结魂灵成功率增20%（仍守精神力容量上限）。","建造":52000,"工期":150,"维护":1850,"积累":12},{"级":5,"效果":"拟态升灵蕴养池：百年与千年魂灵在塔内每年可缓慢增长少量修为年限（不破万年）。","建造":98000,"工期":205,"维护":3400,"积累":17},{"级":6,"效果":"可安稳供奉十万年红环或凶兽橙金魂灵栖居作为护宗灵尊，世代守护宗门传承。","建造":168000,"工期":270,"维护":5600,"积累":23}]},"御兽驯化场":{"类别":"兽园","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":4,"前置":null,"等级":[{"级":1,"效果":"驯养信鸽灵隼与驮马，门人外出公干赶路耗时缩短10%，商队护卫更稳。","建造":900,"工期":15,"维护":35,"积累":1},{"级":2,"效果":"驯养百年鳞马与巡山猎犬，驻地周边百里异动预警提前，派遣差事效率增15%。","建造":2200,"工期":30,"维护":80,"积累":2},{"级":3,"效果":"驯养低阶飞行亚龙或疾风魔狼骑队，敏攻与侦察门人野外追踪搜寻能力大增。","建造":5200,"工期":55,"维护":190,"积累":4},{"级":4,"效果":"成建制灵禽异兽坐骑营，宗门大规模迁徙或驰援产业遇袭时行军速度提升30%。","建造":11500,"工期":85,"维护":400,"积累":6}]},"门人精舍":{"类别":"居所","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"遮风避雨安顿家眷，门人日常精神与气血自然恢复加快10%，防寒暑疫病。","建造":800,"工期":15,"维护":30,"积累":1},{"级":2,"效果":"内设药浴汤池与演武小院，门人归属感稳固，偶发琐事扣减人心的幅度减轻。","建造":2000,"工期":30,"维护":75,"积累":2},{"级":3,"效果":"嫡庶内外院井然有序，招揽外姓良才入门更容易，新生门人幼年夭折率降低。","建造":4600,"工期":50,"维护":165,"积累":3},{"级":4,"效果":"静谧园林配安神熏香，门人走火入魔或精神受创后静养恢复时间缩短25%。","建造":10000,"工期":80,"维护":350,"积累":5},{"级":5,"效果":"钟鸣鼎食的世家大宅气象，宗门声势自然彰显，高阶客卿与供奉更愿留驻。","建造":21000,"工期":115,"维护":700,"积累":8}]},"长老静修峰":{"类别":"居所","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"位阶":"一方名门"},"等级":[{"级":1,"效果":"清净无扰，70级以上长老在此闭关1外界月折算1.15月进度，陈年暗伤不易发作。","建造":4000,"工期":35,"维护":150,"积累":3},{"级":2,"效果":"80级以上长老闭关1外界月折算1.25月进度，高龄门人气血衰败略微延缓。","建造":9000,"工期":60,"维护":330,"积累":5},{"级":3,"效果":"90级以上封号斗罗参悟天地至理效率增20%，冲击95级超级斗罗分水岭契机微增。","建造":20000,"工期":95,"维护":720,"积累":8},{"级":4,"效果":"聚敛浓郁生机温养心脉，未成神高龄封号长老可多延数年坐镇寿数（不改跨部大限）。","建造":42000,"工期":140,"维护":1480,"积累":12},{"级":5,"效果":"供奉殿与海神阁级清修禁地，95级以上强者冲击99级极限斗罗或凝聚第二魂核更稳。","建造":85000,"工期":200,"维护":2900,"积累":18}]},"万兽祖巢":{"类别":"居所","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"稳固族群栖息根基，幼生魂兽破壳或分娩成活率提升15%，伤势恢复加快10%。","建造":900,"工期":15,"维护":35,"积累":1},{"级":2,"效果":"巢穴温润藏风聚气，族中魂兽凝聚人心更稳，吸纳流散同族魂兽投奔更容易。","建造":2200,"工期":35,"维护":85,"积累":3},{"级":3,"效果":"内辟沉睡石窟，重伤或闭关族兽沉睡疗伤速度提升25%，幼兽先天体魄更壮。","建造":5200,"工期":60,"维护":190,"积累":5},{"级":4,"效果":"王庭气象初成，周边低阶魂兽族群敬畏臣服，领地声势与号召力显著增强。","建造":12000,"工期":95,"维护":420,"积累":8},{"级":5,"效果":"霸主级万兽王庭主巢，十万年与凶兽族老沉睡休养可大幅锁住本源气血不泄。","建造":27000,"工期":140,"维护":920,"积累":12}]},"血脉祖地":{"类别":"血脉","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":6,"前置":{"位阶":"一方名门"},"等级":[{"级":1,"效果":"跨部万年换代时血脉每千年稀释系数补正至0.93；新生血亲门人出生浓度微增2点。","建造":6000,"工期":45,"维护":220,"积累":4},{"级":2,"效果":"跨部万年血脉每千年稀释系数补正至0.95；门人入祖地静思唤醒第1层觉醒更容易。","建造":13500,"工期":75,"维护":480,"积累":6},{"级":3,"效果":"跨部万年血脉每千年稀释系数补正至0.96；新生血亲门人出生浓度建议值上浮5点。","建造":28000,"工期":115,"维护":980,"积累":10},{"级":4,"效果":"跨部万年血脉每千年稀释系数补正至0.97；门人闭关触发血脉返祖所需机缘门槛降低。","建造":58000,"工期":160,"维护":1950,"积累":14},{"级":5,"效果":"跨部万年血脉每千年稀释系数补正至0.98；封印式血脉门人冲击封印时气血反噬减轻15%。","建造":110000,"工期":215,"维护":3600,"积累":19},{"级":6,"效果":"本源威压长存，跨部万年血脉每千年稀释系数达0.99，近乎锁住嫡系血统历经万年不衰。","建造":190000,"工期":280,"维护":6200,"积累":26}]},"淬血灵池":{"类别":"血脉","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"百草灵药园","等级":2},"等级":[{"级":1,"效果":"浓度30以下有血脉门人每年药浴1次可提纯浓度1点，无血脉门人亦可强健气血。","建造":3500,"工期":30,"维护":140,"积累":2},{"级":2,"效果":"浓度45以下有血脉门人每年药浴可提纯浓度1至2点，缓解血脉冲突躁动。","建造":7800,"工期":55,"维护":300,"积累":4},{"级":3,"效果":"浓度60以下有血脉门人药浴可提纯浓度2点，血脉魂环技气血消耗恢复加快20%。","建造":16500,"工期":85,"维护":620,"积累":6},{"级":4,"效果":"浓度75以下有血脉门人药浴可稳步提纯浓度2至3点（守单轮上限），跨部稀释略缓。","建造":35000,"工期":125,"维护":1250,"积累":10},{"级":5,"效果":"龙力池级秘浴：浓度85以下门人亦可借宝药精血提纯浓度，冲击血脉返祖成功率增15%。","建造":72000,"工期":175,"维护":2450,"积累":15}]},"血脉圣池":{"类别":"血脉","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":6,"前置":{"设施":"万兽祖巢","等级":2},"等级":[{"级":1,"效果":"跨部万年血脉每千年稀释系数补正至0.94；新生幼兽浸池洗礼出生浓度微增3点。","建造":4500,"工期":35,"维护":170,"积累":3},{"级":2,"效果":"跨部万年血脉每千年稀释系数补正至0.95；浓度50以下族兽浸池每年可提纯1至2点。","建造":10000,"工期":65,"维护":380,"积累":5},{"级":3,"效果":"跨部万年血脉每千年稀释系数补正至0.96；下位亚种族兽浸池触发血脉变异或返祖率微增。","建造":22000,"工期":100,"维护":800,"积累":8},{"级":4,"效果":"跨部万年血脉每千年稀释系数补正至0.97；浓度75以下族兽浸池提纯效率提升，气血暴涨。","建造":46000,"工期":145,"维护":1600,"积累":13},{"级":5,"效果":"跨部万年血脉每千年稀释系数补正至0.98；族兽觉醒上位天赋魂兽技时反噬大幅降低。","建造":92000,"工期":200,"维护":3100,"积累":18},{"级":6,"效果":"神兽本源化生池，跨部万年每千年稀释系数达0.99，王族后裔高概率继承高浓度真血。","建造":165000,"工期":265,"维护":5400,"积累":25}]},"宗门祖祠":{"类别":"祭祀","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"岁时祭祀先祖，门人背叛概率微降，每月稳定积累2点宗门底蕴。","建造":1000,"工期":20,"维护":30,"积累":2},{"级":2,"效果":"镌刻祖训家风，大难临头时人心滑落幅度减缓20%，每月积累4点底蕴。","建造":2500,"工期":40,"维护":75,"积累":4},{"级":3,"效果":"先祖遗泽昭彰，换代交接时新传人获宗门长辈初始好感更高，每月积累7点底蕴。","建造":6000,"工期":65,"维护":180,"积累":7},{"级":4,"效果":"百年香火不绝，动用底蕴护宗时每一百底蕴发挥效力提升15%，每月积累11点底蕴。","建造":14000,"工期":100,"维护":400,"积累":11},{"级":5,"效果":"万世宗祠气象，哪怕遭遇覆灭重立亦能更快重聚旧部人心，每月积累16点底蕴。","建造":30000,"工期":145,"维护":850,"积累":16}]},"神祇祈愿坛":{"类别":"祭祀","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"位阶":"一流大宗"},"等级":[{"级":1,"效果":"凝聚门人祈愿念力，每月积累4点底蕴；有飞升老祖时下界传讯感应更清晰。","建造":8000,"工期":50,"维护":260,"积累":4},{"级":2,"效果":"圣光洗礼心神，门人抵御邪魂师怨灵侵蚀能力增强，每月积累7点底蕴。","建造":18000,"工期":85,"维护":580,"积累":7},{"级":3,"效果":"神赐武魂家族在此觉醒仪式时先天魂力更易贴近高值，每月积累11点底蕴。","建造":38000,"工期":130,"维护":1200,"积累":11},{"级":4,"效果":"若主角身在神界或英雄部，下界投影降临宗门令损耗减轻，每月积累16点底蕴（斗3神界失联期仅留余泽）。","建造":76000,"工期":185,"维护":2400,"积累":16},{"级":5,"效果":"神恩泽被万年（绝不直给神位或神考），镇宗神器存放于坛上时护宗威慑大增，月积23点底蕴。","建造":150000,"工期":250,"维护":4600,"积累":23}]},"先祖兽骨坛":{"类别":"祭祀","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"供奉先祖遗骨，族中魂兽凝聚力稳固，每月积累2点宗门底蕴。","建造":1000,"工期":20,"维护":30,"积累":2},{"级":2,"效果":"骨坛散逸不屈战意，族兽面对强敌恐惧退缩率降低，每月积累4点底蕴。","建造":2600,"工期":40,"维护":80,"积累":4},{"级":3,"效果":"幼兽于骨坛前观想先祖真形，领悟本族传承魂兽技更快，每月积累7点底蕴。","建造":6200,"工期":70,"维护":190,"积累":7},{"级":4,"效果":"遗骸余威镇压气运，动用底蕴请先祖战魂虚影护佑领地时威力增15%，月积11点底蕴。","建造":14500,"工期":105,"维护":420,"积累":11},{"级":5,"效果":"万古龙墓级图腾圣坛，跨部万年结算时族群覆灭风险降低，每月积累17点底蕴。","建造":32000,"工期":150,"维护":900,"积累":17}]},"鉴宝珍藏库":{"类别":"其他","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"位阶":"地方豪强"},"等级":[{"级":1,"效果":"加固地窖暗锁，公库物资遭宵小窃取概率降低30%，药材金属防潮保鲜。","建造":2000,"工期":25,"维护":70,"积累":2},{"级":2,"效果":"配备鉴宝师案台，门人收购或缴获不明古物时识破赝品与辨明暗藏价值概率增25%。","建造":4800,"工期":45,"维护":160,"积累":3},{"级":3,"效果":"铅封玉匣隔绝魂骨与仙草气息外泄，降低因怀璧其罪招致强敌觊觎的风险。","建造":11000,"工期":75,"维护":350,"积累":6},{"级":4,"效果":"断龙石与自毁封门机关齐备，即便山门被破亦可保半数核心物资与镇宗之宝不失。","建造":24000,"工期":115,"维护":750,"积累":9},{"级":5,"效果":"半位面或储物枢机级宝库，跨部万年兴衰结算时镇宗之宝留存率额外提升15%。","建造":52000,"工期":165,"维护":1550,"积累":14}]},"传讯情报堂":{"类别":"其他","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"收集周边城池风声，外地产业遭遇打压或盗匪窥伺时可提前传回预警。","建造":1200,"工期":20,"维护":50,"积累":1},{"级":2,"效果":"铺开行省眼线，寻访野生魂兽踪迹或拍卖会奇珍消息的效率提升20%。","建造":3000,"工期":35,"维护":120,"积累":2},{"级":3,"效果":"设立敏堂级专职暗哨，外交交涉与刺探敌对势力虚实时掌握主动，产业风险率降15%。","建造":7000,"工期":60,"维护":270,"积累":4},{"级":4,"效果":"跨地域严密情报网，邪魂师袭扰、猎魂奇袭或大军压境前必得先机预警。","建造":16000,"工期":95,"维护":580,"积累":7},{"级":5,"效果":"耳目遍及各大帝国或联邦高层，散播舆论单轮提升宗门声势更容易，反间防谍严密。","建造":35000,"工期":140,"维护":1200,"积累":11}]},"星际停泊港":{"类别":"其他","适用":["宗门","家族","门派","学院"],"部":["斗4"],"最高等级":5,"前置":{"位阶":"一流大宗"},"等级":[{"级":1,"效果":"可停靠民用星际穿梭艇与小型运输舰，门人往返母星与各行政星耗时减半。","建造":15000,"工期":60,"维护":550,"积累":4},{"级":2,"效果":"配备护卫舰整备泊位与空天雷达，支撑开启重工殖装船厂与外星采矿调度。","建造":32000,"工期":95,"维护":1150,"积累":7},{"级":3,"效果":"可停靠星际探索舰与流星级攻击舰，星际远航商社遭遇海盗拦截时支援速度大增。","建造":68000,"工期":145,"维护":2400,"积累":11},{"级":4,"效果":"轨道级大型空港，具备战列舰护盾充能与反物质或魂导能源补给能力，威慑一方星域。","建造":135000,"工期":205,"维护":4600,"积累":16},{"级":5,"效果":"母舰级深空星港，可整备三十三天翼级特混舰队，宗门跨星系投送与撤离畅通无阻。","建造":240000,"工期":280,"维护":8200,"积累":24}]}},"产业":{"灵草药堂":{"类别":"药铺","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"地头蛇药商联手压价断供药材，或遭受伤邪魂师夜闯劫药。","等级":[{"级":1,"月产出":{"币值":220,"物资":[{"名称":"金创止血散","数量":2}]},"建造":1800,"工期":15,"维护":35},{"级":2,"月产出":{"币值":480,"物资":[{"名称":"金创止血散","数量":4}]},"建造":4000,"工期":30,"维护":75},{"级":3,"月产出":{"币值":980,"物资":[{"名称":"百年固本草","数量":1}]},"建造":8500,"工期":50,"维护":150},{"级":4,"月产出":{"币值":1950,"物资":[{"名称":"百年固本草","数量":2}]},"建造":17500,"工期":80,"维护":300},{"级":5,"月产出":{"币值":3800,"物资":[{"名称":"五百年灵参","数量":1}]},"建造":35000,"工期":115,"维护":580}]},"奇珍仙药阁":{"类别":"药铺","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"百草灵药园","等级":2},"风险":"珍稀灵草消息走漏易引来强横封号觊觎强买，或卷入权贵毒杀构陷。","等级":[{"级":1,"月产出":{"币值":550,"物资":[{"名称":"百年蕴魂草","数量":1}]},"建造":4800,"工期":30,"维护":90},{"级":2,"月产出":{"币值":1180,"物资":[{"名称":"百年蕴魂草","数量":2}]},"建造":10500,"工期":55,"维护":190},{"级":3,"月产出":{"币值":2400,"物资":[{"名称":"千年洗髓芝","数量":1}]},"建造":22000,"工期":85,"维护":400},{"级":4,"月产出":{"币值":4800,"物资":[{"名称":"千年洗髓芝","数量":2}]},"建造":45000,"工期":120,"维护":820},{"级":5,"月产出":{"币值":9200,"物资":[{"名称":"三千年奇茸药露","数量":1}]},"建造":88000,"工期":165,"维护":1600}]},"培元丹坊":{"类别":"丹坊","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"百草灵药园","等级":1},"风险":"丹师被敌对宗门重金挖角窃方，或火候失控炸炉引燃药材。","等级":[{"级":1,"月产出":{"币值":320,"物资":[{"名称":"回魂培元丸","数量":2}]},"建造":2800,"工期":20,"维护":55},{"级":2,"月产出":{"币值":680,"物资":[{"名称":"回魂培元丸","数量":4}]},"建造":6000,"工期":40,"维护":120},{"级":3,"月产出":{"币值":1400,"物资":[{"名称":"清心宁神丹","数量":2}]},"建造":12800,"工期":65,"维护":250},{"级":4,"月产出":{"币值":2850,"物资":[{"名称":"玄水洗髓丸","数量":1}]},"建造":26000,"工期":95,"维护":500},{"级":5,"月产出":{"币值":5600,"物资":[{"名称":"玄水洗髓丸","数量":2}]},"建造":52000,"工期":135,"维护":980}]},"秘传灵膏坊":{"类别":"丹坊","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"位阶":"一方名门"},"风险":"上游魂兽骨髓货源断绝导致停炉，或仿冒劣膏流入市面折损声势。","等级":[{"级":1,"月产出":{"币值":620,"物资":[{"名称":"壮骨气血膏","数量":2}]},"建造":5500,"工期":35,"维护":110},{"级":2,"月产出":{"币值":1320,"物资":[{"名称":"壮骨气血膏","数量":3}]},"建造":12000,"工期":60,"维护":240},{"级":3,"月产出":{"币值":2700,"物资":[{"名称":"凝神蕴脉膏","数量":2}]},"建造":25000,"工期":90,"维护":480},{"级":4,"月产出":{"币值":5400,"物资":[{"名称":"万年兽髓灵膏","数量":1}]},"建造":50000,"工期":130,"维护":950},{"级":5,"月产出":{"币值":10500,"物资":[{"名称":"万年兽髓灵膏","数量":2}]},"建造":98000,"工期":180,"维护":1850}]},"精铁兵甲铺":{"类别":"锻造铺","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄"],"最高等级":5,"前置":null,"风险":"战乱时易被帝国官军强行征调铁匠与军械，或遭铁匠协会排挤。","等级":[{"级":1,"月产出":{"币值":240,"物资":[{"名称":"百炼精铁锭","数量":2}]},"建造":2000,"工期":15,"维护":40},{"级":2,"月产出":{"币值":520,"物资":[{"名称":"百炼精铁锭","数量":4}]},"建造":4400,"工期":30,"维护":85},{"级":3,"月产出":{"币值":1080,"物资":[{"名称":"寒心铁精","数量":1}]},"建造":9200,"工期":55,"维护":180},{"级":4,"月产出":{"币值":2200,"物资":[{"名称":"寒心铁精","数量":2}]},"建造":19000,"工期":85,"维护":360},{"级":5,"月产出":{"币值":4300,"物资":[{"名称":"深海沉银胚","数量":1}]},"建造":38000,"工期":120,"维护":700}]},"机括暗器行":{"类别":"锻造铺","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2"],"最高等级":5,"前置":{"设施":"机括暗器坊","等级":1},"风险":"武魂殿或敌国密探潜入窃取机括图纸，或因军火流向引来朝廷猜忌。","等级":[{"级":1,"月产出":{"币值":420,"物资":[{"名称":"精铁弩箭匣","数量":2}]},"建造":3600,"工期":25,"维护":70},{"级":2,"月产出":{"币值":900,"物资":[{"名称":"无声袖箭","数量":2}]},"建造":7800,"工期":45,"维护":150},{"级":3,"月产出":{"币值":1880,"物资":[{"名称":"诸葛神弩","数量":1}]},"建造":16500,"工期":75,"维护":320},{"级":4,"月产出":{"币值":3800,"物资":[{"名称":"诸葛神弩","数量":2}]},"建造":34000,"工期":110,"维护":650},{"级":5,"月产出":{"币值":7500,"物资":[{"名称":"子母追魂夺命胆","数量":1}]},"建造":68000,"工期":150,"维护":1300}]},"千锻金属行":{"类别":"锻造铺","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":6,"前置":{"设施":"百炼锻造坊","等级":2},"风险":"锻造师协会严查品级认证，或稀有原矿暴涨挤压加工利润。","等级":[{"级":1,"月产出":{"币值":380,"物资":[{"名称":"百锻沉银块","数量":2}]},"建造":3200,"工期":20,"维护":65},{"级":2,"月产出":{"币值":820,"物资":[{"名称":"千锻钨钢","数量":1}]},"建造":7000,"工期":40,"维护":140},{"级":3,"月产出":{"币值":1700,"物资":[{"名称":"千锻沉银","数量":1}]},"建造":15000,"工期":65,"维护":300},{"级":4,"月产出":{"币值":3500,"物资":[{"名称":"千锻一品有灵金属","数量":1}]},"建造":31000,"工期":95,"维护":620},{"级":5,"月产出":{"币值":7000,"物资":[{"名称":"灵锻稀有合金","数量":1}]},"建造":64000,"工期":135,"维护":1250},{"级":6,"月产出":{"币值":13500,"物资":[{"名称":"魂锻金属胚","数量":1}]},"建造":125000,"工期":185,"维护":2400}]},"奇珍拍卖场":{"类别":"拍卖行","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":6,"前置":{"位阶":"一方名门"},"风险":"压轴重宝现世易引来强盗团或封号强者半路截杀买主、冲击拍场。","等级":[{"级":1,"月产出":{"币值":780,"物资":[]},"建造":7000,"工期":40,"维护":150},{"级":2,"月产出":{"币值":1680,"物资":[]},"建造":15000,"工期":70,"维护":320},{"级":3,"月产出":{"币值":3500,"物资":[{"名称":"百年奇珍匣","数量":1}]},"建造":32000,"工期":105,"维护":680},{"级":4,"月产出":{"币值":7200,"物资":[{"名称":"千年奇珍匣","数量":1}]},"建造":66000,"工期":150,"维护":1400},{"级":5,"月产出":{"币值":14200,"物资":[{"名称":"稀有金属精粹","数量":1}]},"建造":130000,"工期":200,"维护":2800},{"级":6,"月产出":{"币值":26500,"物资":[{"名称":"万年压轴宝材","数量":1}]},"建造":240000,"工期":260,"维护":5200}]},"黑市暗拍会":{"类别":"拍卖行","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","斗3","斗4"],"最高等级":5,"前置":{"位阶":"地方豪强"},"风险":"极易遭帝国军警或执法队围剿查封，亦常被邪魂师黑吃黑血洗。","等级":[{"级":1,"月产出":{"币值":560,"物资":[]},"建造":4500,"工期":25,"维护":90},{"级":2,"月产出":{"币值":1220,"物资":[]},"建造":9800,"工期":45,"维护":200},{"级":3,"月产出":{"币值":2550,"物资":[{"名称":"暗市秘宝囊","数量":1}]},"建造":21000,"工期":75,"维护":420},{"级":4,"月产出":{"币值":5200,"物资":[{"名称":"违禁定装核心","数量":1}]},"建造":44000,"工期":115,"维护":880},{"级":5,"月产出":{"币值":10200,"物资":[{"名称":"秘藏古残卷","数量":1}]},"建造":88000,"工期":160,"维护":1750}]},"精铁矿山":{"类别":"矿脉","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"地底坑道坍塌透水伤及矿工，或挖通地穴惊醒潜伏的千年穴居魂兽。","等级":[{"级":1,"月产出":{"币值":260,"物资":[{"名称":"精铁原矿","数量":5}]},"建造":2200,"工期":20,"维护":45},{"级":2,"月产出":{"币值":560,"物资":[{"名称":"精铁原矿","数量":10}]},"建造":4800,"工期":40,"维护":95},{"级":3,"月产出":{"币值":1180,"物资":[{"名称":"板晶伴生矿","数量":2}]},"建造":10200,"工期":65,"维护":200},{"级":4,"月产出":{"币值":2400,"物资":[{"名称":"乌钢母矿","数量":2}]},"建造":21500,"工期":95,"维护":420},{"级":5,"月产出":{"币值":4700,"物资":[{"名称":"寒铁髓矿","数量":2}]},"建造":43000,"工期":135,"维护":820}]},"稀有金属矿脉":{"类别":"矿脉","适用":["宗门","家族","门派","学院"],"部":["斗2","斗3","斗4"],"最高等级":6,"前置":{"位阶":"地方豪强"},"风险":"极易遭日月皇室、联邦军工财团或敌对大宗巧取豪夺与武装侵占。","等级":[{"级":1,"月产出":{"币值":650,"物资":[{"名称":"沉银原矿","数量":2}]},"建造":6000,"工期":35,"维护":120},{"级":2,"月产出":{"币值":1400,"物资":[{"名称":"星银原矿","数量":2}]},"建造":13000,"工期":60,"维护":260},{"级":3,"月产出":{"币值":2950,"物资":[{"名称":"水晶银矿","数量":2}]},"建造":27500,"工期":95,"维护":550},{"级":4,"月产出":{"币值":6000,"物资":[{"名称":"秘银精矿","数量":2}]},"建造":56000,"工期":135,"维护":1100},{"级":5,"月产出":{"币值":12000,"物资":[{"名称":"金晶伴生矿","数量":1}]},"建造":110000,"工期":185,"维护":2200},{"级":6,"月产出":{"币值":22500,"物资":[{"名称":"天星铁精粹","数量":1}]},"建造":205000,"工期":245,"维护":4200}]},"源龙晶石矿场":{"类别":"矿脉","适用":["宗门","家族","门派","学院"],"部":["斗4"],"最高等级":6,"前置":{"位阶":"一流大宗"},"风险":"外星野生源龙兽潮暴动冲击矿区，或遭星际海盗与龙马星系强族袭掠。","等级":[{"级":1,"月产出":{"币值":1100,"物资":[{"名称":"星际稀有原矿","数量":3}]},"建造":10000,"工期":45,"维护":220},{"级":2,"月产出":{"币值":2350,"物资":[{"名称":"高能灵晶","数量":2}]},"建造":21500,"工期":75,"维护":460},{"级":3,"月产出":{"币值":4900,"物资":[{"名称":"空源晶碎块","数量":1}]},"建造":45000,"工期":115,"维护":950},{"级":4,"月产出":{"币值":9800,"物资":[{"名称":"龙源金原矿","数量":1}]},"建造":92000,"工期":160,"维护":1950},{"级":5,"月产出":{"币值":19000,"物资":[{"名称":"提纯龙源晶","数量":1}]},"建造":180000,"工期":215,"维护":3800},{"级":6,"月产出":{"币值":35000,"物资":[{"名称":"高阶源龙核心晶","数量":1}]},"建造":330000,"工期":280,"维护":7000}]},"伴生灵晶矿窟":{"类别":"矿脉","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"人类高阶寻矿猎魂团循灵气波动潜入盗采，或异种地底魂兽争巢。","等级":[{"级":1,"月产出":{"币值":240,"物资":[{"名称":"地脉灵石","数量":2}]},"建造":1800,"工期":20,"维护":35},{"级":2,"月产出":{"币值":520,"物资":[{"名称":"地脉灵石","数量":4}]},"建造":4000,"工期":35,"维护":75},{"级":3,"月产出":{"币值":1120,"物资":[{"名称":"千年寒髓玉","数量":1}]},"建造":8800,"工期":60,"维护":165},{"级":4,"月产出":{"币值":2300,"物资":[{"名称":"千年寒髓玉","数量":2}]},"建造":18500,"工期":95,"维护":340},{"级":5,"月产出":{"币值":4600,"物资":[{"名称":"万年地心髓晶","数量":1}]},"建造":38000,"工期":135,"维护":700}]},"行省陆路商队":{"类别":"商队","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2"],"最高等级":5,"前置":null,"风险":"途经荒山易遭狼盗、马贼或堕落魂师劫镖，两国交战时关隘封锁断路。","等级":[{"级":1,"月产出":{"币值":230,"物资":[]},"建造":1800,"工期":15,"维护":40},{"级":2,"月产出":{"币值":500,"物资":[]},"建造":4000,"工期":30,"维护":85},{"级":3,"月产出":{"币值":1050,"物资":[{"名称":"异域特产礼匣","数量":1}]},"建造":8600,"工期":50,"维护":180},{"级":4,"月产出":{"币值":2150,"物资":[{"名称":"异域特产礼匣","数量":2}]},"建造":18000,"工期":80,"维护":370},{"级":5,"月产出":{"币值":4200,"物资":[{"名称":"跨国珍稀矿药箱","数量":1}]},"建造":36000,"工期":115,"维护":720}]},"魂导列车货运线":{"类别":"商队","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":5,"前置":{"位阶":"地方豪强"},"风险":"邪魂师恐怖袭击炸毁铁轨劫车（如圣灵教袭车），或联邦市政严查扣货。","等级":[{"级":1,"月产出":{"币值":420,"物资":[]},"建造":3500,"工期":25,"维护":75},{"级":2,"月产出":{"币值":920,"物资":[]},"建造":7600,"工期":45,"维护":160},{"级":3,"月产出":{"币值":1950,"物资":[{"名称":"魂导工业备件","数量":2}]},"建造":16500,"工期":75,"维护":340},{"级":4,"月产出":{"币值":4000,"物资":[{"名称":"高纯稀有金属箱","数量":1}]},"建造":34000,"工期":110,"维护":700},{"级":5,"月产出":{"币值":7800,"物资":[{"名称":"高纯稀有金属箱","数量":2}]},"建造":68000,"工期":150,"维护":1400}]},"民用魂导器厂":{"类别":"魂导器厂","适用":["宗门","家族","门派","学院"],"部":["斗2","斗3","斗4"],"最高等级":5,"前置":{"设施":"魂导工坊","等级":1},"风险":"同行巨头发起专利诉讼与价格战倾销，或核心铭刻技师遭高薪挖走。","等级":[{"级":1,"月产出":{"币值":360,"物资":[{"名称":"民用魂导阵盘","数量":2}]},"建造":3000,"工期":25,"维护":65},{"级":2,"月产出":{"币值":780,"物资":[{"名称":"魂导通讯器","数量":2}]},"建造":6600,"工期":45,"维护":140},{"级":3,"月产出":{"币值":1650,"物资":[{"名称":"一立方储物戒","数量":1}]},"建造":14200,"工期":70,"维护":300},{"级":4,"月产出":{"币值":3400,"物资":[{"名称":"民用魂导汽车核心","数量":1}]},"建造":29500,"工期":105,"维护":620},{"级":5,"月产出":{"币值":6800,"物资":[{"名称":"十立方高阶储物镯","数量":1}]},"建造":60000,"工期":145,"维护":1250}]},"军工魂导兵工厂":{"类别":"魂导器厂","适用":["宗门","家族","门派","学院"],"部":["斗2","英雄","斗3","斗4"],"最高等级":6,"前置":{"设施":"魂导工坊","等级":3},"风险":"定装弹药库一旦失火或遇袭将引发毁灭爆炸，且受帝国或联邦军部严密监管。","等级":[{"级":1,"月产出":{"币值":720,"物资":[{"名称":"3级魂导射线枪","数量":1}]},"建造":6500,"工期":40,"维护":140},{"级":2,"月产出":{"币值":1550,"物资":[{"名称":"4级护身魂导罩","数量":1}]},"建造":14000,"工期":65,"维护":300},{"级":3,"月产出":{"币值":3250,"物资":[{"名称":"4级定装魂导炮弹","数量":1}]},"建造":30000,"工期":100,"维护":640},{"级":4,"月产出":{"币值":6600,"物资":[{"名称":"5级定装魂导炮弹","数量":1}]},"建造":62000,"工期":140,"维护":1300},{"级":5,"月产出":{"币值":13200,"物资":[{"名称":"6级定装魂导炮弹","数量":1}]},"建造":122000,"工期":195,"维护":2600},{"级":6,"月产出":{"币值":24800,"物资":[{"名称":"7级定装魂导炮弹","数量":1}]},"建造":230000,"工期":255,"维护":4900}]},"定制斗铠坊":{"类别":"斗铠工坊","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":6,"前置":{"设施":"斗铠工坊","等级":2},"风险":"高阶客户定制部件若铭刻失败须赔付天价违约金，或遭传灵塔与同业封杀。","等级":[{"级":1,"月产出":{"币值":800,"物资":[]},"建造":7200,"工期":40,"维护":160},{"级":2,"月产出":{"币值":1750,"物资":[{"名称":"千锻斗铠修复件","数量":1}]},"建造":15500,"工期":70,"维护":340},{"级":3,"月产出":{"币值":3650,"物资":[{"名称":"一字斗铠标准胚件","数量":1}]},"建造":33000,"工期":105,"维护":720},{"级":4,"月产出":{"币值":7400,"物资":[{"名称":"灵锻斗铠修复件","数量":1}]},"建造":68000,"工期":145,"维护":1480},{"级":5,"月产出":{"币值":14800,"物资":[{"名称":"二字斗铠核心胚件","数量":1}]},"建造":135000,"工期":200,"维护":2900},{"级":6,"月产出":{"币值":27500,"物资":[{"名称":"魂锻斗铠精修匣","数量":1}]},"建造":250000,"工期":265,"维护":5400}]},"制式机甲制造厂":{"类别":"机甲厂","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":6,"前置":{"设施":"机甲工坊","等级":2},"风险":"联邦军方削减采购订单引发产能积压，或机甲师协会抽检曝出动力炉缺陷。","等级":[{"级":1,"月产出":{"币值":700,"物资":[{"名称":"白级机甲备用件","数量":2}]},"建造":6200,"工期":35,"维护":140},{"级":2,"月产出":{"币值":1520,"物资":[{"名称":"黄级机甲动力核心","数量":1}]},"建造":13500,"工期":65,"维护":300},{"级":3,"月产出":{"币值":3200,"物资":[{"名称":"黄级制式机甲整机","数量":1}]},"建造":29000,"工期":100,"维护":640},{"级":4,"月产出":{"币值":6500,"物资":[{"名称":"紫级机甲改装套件","数量":1}]},"建造":60000,"工期":140,"维护":1300},{"级":5,"月产出":{"币值":13000,"物资":[{"名称":"紫级专属机甲骨架","数量":1}]},"建造":120000,"工期":195,"维护":2600},{"级":6,"月产出":{"币值":24500,"物资":[{"名称":"黑级机甲合金装甲包","数量":1}]},"建造":225000,"工期":255,"维护":4800}]},"重工殖装船厂":{"类别":"机甲厂","适用":["宗门","家族","门派","学院"],"部":["斗4"],"最高等级":6,"前置":{"设施":"星际停泊港","等级":2},"风险":"斗罗联邦舰队战时强行军管船坞，或深红之域与敌对间谍破坏星港船台。","等级":[{"级":1,"月产出":{"币值":1250,"物资":[{"名称":"星际战机护盾模块","数量":1}]},"建造":11500,"工期":50,"维护":260},{"级":2,"月产出":{"币值":2700,"物资":[{"名称":"高能推进引擎","数量":1}]},"建造":25000,"工期":85,"维护":560},{"级":3,"月产出":{"币值":5600,"物资":[{"名称":"制式星际侦察机","数量":1}]},"建造":52000,"工期":125,"维护":1150},{"级":4,"月产出":{"币值":11200,"物资":[{"名称":"流星级星际战机组件","数量":1}]},"建造":105000,"工期":175,"维护":2300},{"级":5,"月产出":{"币值":21800,"物资":[{"名称":"护卫舰主炮阵列","数量":1}]},"建造":205000,"工期":230,"维护":4500},{"级":6,"月产出":{"币值":39000,"物资":[{"名称":"正向循环源泉核心","数量":1}]},"建造":380000,"工期":300,"维护":8200}]},"灵谷农庄":{"类别":"田庄","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"旱涝蝗灾导致当季歉收萧条，或流窜魂兽踩踏庄稼惊扰佃户。","等级":[{"级":1,"月产出":{"币值":130,"物资":[{"名称":"精白灵米","数量":5}]},"建造":900,"工期":15,"维护":20},{"级":2,"月产出":{"币值":280,"物资":[{"名称":"精白灵米","数量":10}]},"建造":2000,"工期":25,"维护":40},{"级":3,"月产出":{"币值":580,"物资":[{"名称":"温血兽脯","数量":4}]},"建造":4300,"工期":45,"维护":85},{"级":4,"月产出":{"币值":1180,"物资":[{"名称":"百年灵穗米","数量":2}]},"建造":9000,"工期":70,"维护":175},{"级":5,"月产出":{"币值":2350,"物资":[{"名称":"百年灵穗米","数量":5}]},"建造":18500,"工期":100,"维护":350}]},"百果灵木园":{"类别":"田庄","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"寒潮霜冻冻伤灵木花期，或飞禽类魂兽成群啄食将熟灵果。","等级":[{"级":1,"月产出":{"币值":150,"物资":[{"名称":"百花灵酿","数量":2}]},"建造":1100,"工期":15,"维护":25},{"级":2,"月产出":{"币值":330,"物资":[{"名称":"百花灵酿","数量":4}]},"建造":2400,"工期":30,"维护":50},{"级":3,"月产出":{"币值":680,"物资":[{"名称":"玉髓朱果","数量":2}]},"建造":5200,"工期":50,"维护":105},{"级":4,"月产出":{"币值":1400,"物资":[{"名称":"百年猴儿灵酒","数量":2}]},"建造":10800,"工期":75,"维护":215},{"级":5,"月产出":{"币值":2800,"物资":[{"名称":"千年灵木芯","数量":1}]},"建造":22000,"工期":110,"维护":420}]},"天材地宝灵谷":{"类别":"田庄","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"异香远飘极易招引邻近领地强大魂兽越界争食，或人类采药人冒险潜入。","等级":[{"级":1,"月产出":{"币值":210,"物资":[{"名称":"百年赤阳果","数量":2}]},"建造":1600,"工期":20,"维护":30},{"级":2,"月产出":{"币值":460,"物资":[{"名称":"百年赤阳果","数量":4}]},"建造":3600,"工期":35,"维护":65},{"级":3,"月产出":{"币值":980,"物资":[{"名称":"千年紫芝","数量":1}]},"建造":7800,"工期":60,"维护":145},{"级":4,"月产出":{"币值":2050,"物资":[{"名称":"千年龙血果","数量":1}]},"建造":16500,"工期":90,"维护":300},{"级":5,"月产出":{"币值":4100,"物资":[{"名称":"五千年地灵宝参","数量":1}]},"建造":34000,"工期":130,"维护":620}]},"珍馐药膳楼":{"类别":"酒楼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"醉酒高阶魂师在楼内斗殴拆楼，或纨绔权贵吃霸王餐借题生事。","等级":[{"级":1,"月产出":{"币值":190,"物资":[{"名称":"气血药膳匣","数量":2}]},"建造":1500,"工期":15,"维护":30},{"级":2,"月产出":{"币值":410,"物资":[{"名称":"气血药膳匣","数量":4}]},"建造":3300,"工期":30,"维护":65},{"级":3,"月产出":{"币值":860,"物资":[{"名称":"百年兽髓羹","数量":2}]},"建造":7200,"工期":50,"维护":140},{"级":4,"月产出":{"币值":1780,"物资":[{"名称":"千年珍馐宴席券","数量":1}]},"建造":15000,"工期":80,"维护":290},{"级":5,"月产出":{"币值":3500,"物资":[{"名称":"千年珍馐宴席券","数量":2}]},"建造":31000,"工期":115,"维护":580}]},"魂师茗茶馆":{"类别":"酒楼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":4,"前置":null,"风险":"三教九流混杂易成悬赏通缉犯藏身地，牵连茶馆遭城防军盘查停业。","等级":[{"级":1,"月产出":{"币值":120,"物资":[{"名称":"清心雾茶","数量":2}]},"建造":850,"工期":12,"维护":18},{"级":2,"月产出":{"币值":260,"物资":[{"名称":"清心雾茶","数量":4}]},"建造":1900,"工期":25,"维护":40},{"级":3,"月产出":{"币值":540,"物资":[{"名称":"百年醒神茶饼","数量":1}]},"建造":4100,"工期":45,"维护":85},{"级":4,"月产出":{"币值":1100,"物资":[{"名称":"百年醒神茶饼","数量":2}]},"建造":8600,"工期":70,"维护":175}]},"远洋海贸船队":{"类别":"航运","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","斗3"],"最高等级":5,"前置":{"位阶":"地方豪强"},"风险":"远洋飓风与万年海魂兽群（如邪魔虎鲸）袭船覆没，或遭海盗船队劫掠。","等级":[{"级":1,"月产出":{"币值":480,"物资":[{"名称":"瀚海珍珠","数量":2}]},"建造":4200,"工期":35,"维护":95},{"级":2,"月产出":{"币值":1050,"物资":[{"名称":"深海珊瑚玉","数量":2}]},"建造":9200,"工期":60,"维护":210},{"级":3,"月产出":{"币值":2250,"物资":[{"名称":"深海沉银原石","数量":1}]},"建造":20000,"工期":90,"维护":450},{"级":4,"月产出":{"币值":4650,"物资":[{"名称":"深海沉银原石","数量":2}]},"建造":42000,"工期":130,"维护":940},{"级":5,"月产出":{"币值":9200,"物资":[{"名称":"万年海魂奇珍","数量":1}]},"建造":85000,"工期":175,"维护":1850}]},"星际远航商社":{"类别":"航运","适用":["宗门","家族","门派","学院"],"部":["斗4"],"最高等级":6,"前置":{"位阶":"一流大宗"},"风险":"途经罪恶星球周边航道易遭星际海盗舰队伏击，虫洞风暴或星际战争断航。","等级":[{"级":1,"月产出":{"币值":1150,"物资":[]},"建造":10500,"工期":45,"维护":240},{"级":2,"月产出":{"币值":2500,"物资":[{"名称":"外星生态灵果","数量":2}]},"建造":23000,"工期":80,"维护":520},{"级":3,"月产出":{"币值":5200,"物资":[{"名称":"天罗稀有矿箱","数量":1}]},"建造":48000,"工期":120,"维护":1080},{"级":4,"月产出":{"币值":10500,"物资":[{"名称":"天养晶石碎粒","数量":1}]},"建造":98000,"工期":165,"维护":2150},{"级":5,"月产出":{"币值":20500,"物资":[{"名称":"龙马魔银锭","数量":1}]},"建造":195000,"工期":220,"维护":4200},{"级":6,"月产出":{"币值":38000,"物资":[{"名称":"高阶天养晶石","数量":1}]},"建造":360000,"工期":285,"维护":7800}]},"深海巡猎领海":{"类别":"航运","适用":["兽族"],"部":["斗1","斗2","斗3","斗4"],"最高等级":5,"前置":null,"风险":"与邪魔虎鲸或深海魔鲸等霸主领海摩擦血战，或遭人类远洋舰队声呐围猎。","等级":[{"级":1,"月产出":{"币值":250,"物资":[{"名称":"深海灵贝珠","数量":2}]},"建造":1900,"工期":20,"维护":40},{"级":2,"月产出":{"币值":550,"物资":[{"名称":"深海灵贝珠","数量":4}]},"建造":4200,"工期":40,"维护":85},{"级":3,"月产出":{"币值":1180,"物资":[{"名称":"海底沉银块","数量":1}]},"建造":9200,"工期":65,"维护":180},{"级":4,"月产出":{"币值":2450,"物资":[{"名称":"千年海魂晶","数量":1}]},"建造":19500,"工期":100,"维护":380},{"级":5,"月产出":{"币值":4900,"物资":[{"名称":"万年深海奇珍","数量":1}]},"建造":40000,"工期":140,"维护":760}]},"九宝商盟钱庄":{"类别":"其他","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄"],"最高等级":5,"前置":{"位阶":"一方名门"},"风险":"帝国更迭或大战爆发引发储户恐慌挤兑，或分号掌柜监守自盗卷款潜逃。","等级":[{"级":1,"月产出":{"币值":580,"物资":[]},"建造":5200,"工期":35,"维护":110},{"级":2,"月产出":{"币值":1280,"物资":[]},"建造":11500,"工期":60,"维护":240},{"级":3,"月产出":{"币值":2700,"物资":[]},"建造":24500,"工期":90,"维护":500},{"级":4,"月产出":{"币值":5600,"物资":[{"名称":"猫眼宝石匣","数量":1}]},"建造":50000,"工期":130,"维护":1020},{"级":5,"月产出":{"币值":11200,"物资":[{"名称":"极品琉璃奇珍","数量":1}]},"建造":98000,"工期":175,"维护":2000}]},"联邦跨界商社":{"类别":"其他","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":6,"前置":{"位阶":"一方名门"},"风险":"联邦议会鹰派推动反垄断调查冻结账户，或遭传灵塔财阀恶意做空狙击。","等级":[{"级":1,"月产出":{"币值":760,"物资":[]},"建造":6800,"工期":35,"维护":150},{"级":2,"月产出":{"币值":1650,"物资":[]},"建造":14800,"工期":65,"维护":320},{"级":3,"月产出":{"币值":3500,"物资":[]},"建造":31500,"工期":100,"维护":680},{"级":4,"月产出":{"币值":7200,"物资":[{"名称":"传灵升灵入场券","数量":1}]},"建造":65000,"工期":140,"维护":1380},{"级":5,"月产出":{"币值":14500,"物资":[{"名称":"高阶魂导核心专利股","数量":1}]},"建造":130000,"工期":195,"维护":2750},{"级":6,"月产出":{"币值":27000,"物资":[{"名称":"联邦战略配给额度","数量":1}]},"建造":245000,"工期":255,"维护":5100}]},"领地附庸朝贡":{"类别":"其他","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"附庸兽群遭人类大规模猎魂团屠戮殆尽，或外来万年凶兽挑唆附庸反叛。","等级":[{"级":1,"月产出":{"币值":140,"物资":[{"名称":"百兽血食贡品","数量":3}]},"建造":950,"工期":15,"维护":20},{"级":2,"月产出":{"币值":310,"物资":[{"名称":"百兽血食贡品","数量":6}]},"建造":2100,"工期":30,"维护":45},{"级":3,"月产出":{"币值":660,"物资":[{"名称":"百年灵果贡匣","数量":2}]},"建造":4600,"工期":50,"维护":95},{"级":4,"月产出":{"币值":1380,"物资":[{"名称":"千年奇珍贡品","数量":1}]},"建造":9800,"工期":80,"维护":200},{"级":5,"月产出":{"币值":2800,"物资":[{"名称":"千年奇珍贡品","数量":2}]},"建造":20500,"工期":115,"维护":410}]},"古林伴生秘境":{"类别":"其他","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"领地守护结界","等级":2},"风险":"秘境空间裂隙偶发松动外泄宝光，引来人类封号斗罗或传灵塔强行勘探。","等级":[{"级":1,"月产出":{"币值":460,"物资":[{"名称":"灵泉甘露","数量":1}]},"建造":4000,"工期":30,"维护":85},{"级":2,"月产出":{"币值":1020,"物资":[{"名称":"灵泉甘露","数量":2}]},"建造":8800,"工期":55,"维护":185},{"级":3,"月产出":{"币值":2180,"物资":[{"名称":"千年木灵晶","数量":1}]},"建造":19000,"工期":85,"维护":390},{"级":4,"月产出":{"币值":4500,"物资":[{"名称":"万年生命泉露","数量":1}]},"建造":40000,"工期":125,"维护":800},{"级":5,"月产出":{"币值":9000,"物资":[{"名称":"万年天材精粹","数量":1}]},"建造":82000,"工期":170,"维护":1600}]}},"位阶":[{"名":"草莽微末","实力分":0,"左右格局":false,"份例":{"宗主":5,"长老":3,"核心弟子":2,"弟子":1}},{"名":"末流门户","实力分":90,"左右格局":false,"份例":{"宗主":15,"长老":10,"核心弟子":5,"弟子":2}},{"名":"地方豪强","实力分":180,"左右格局":false,"份例":{"宗主":40,"长老":25,"核心弟子":12,"弟子":5}},{"名":"一方名门","实力分":320,"左右格局":false,"份例":{"宗主":100,"长老":60,"核心弟子":30,"弟子":10}},{"名":"一流大宗","实力分":480,"左右格局":false,"份例":{"宗主":250,"长老":150,"核心弟子":75,"弟子":25}},{"名":"天下名宗","实力分":680,"左右格局":false,"份例":{"宗主":600,"长老":360,"核心弟子":180,"弟子":60}},{"名":"擎天巨擘","实力分":950,"左右格局":true,"份例":{"宗主":1500,"长老":900,"核心弟子":450,"弟子":150}},{"名":"万古道统","实力分":1350,"左右格局":true,"份例":{"宗主":3600,"长老":2200,"核心弟子":1000,"弟子":300}}],"开局最高":{"斗1":"天下名宗","斗2":"天下名宗","神界":"擎天巨擘","英雄":"擎天巨擘","斗3":"擎天巨擘","斗4":"擎天巨擘"},"兴衰档":[{"名":"鼎盛延续","相位":"鼎盛","说明":"万年岁月里代有大能辈出，顺应时代革新器道与功法，山门历劫不倒，威震新纪元。","折算":{"底蕴":0.85,"公库":0.35,"设施":"保留通用及符合下一部时代的设施且等级减 1（最低 1 级），过时设施转为 1 级损毁遗址","产业":"保留符合下一部时代的产业且等级减 1（最低 1 级），过时产业自动变卖折入公库","武魂":1,"功法":0.9,"镇宗之宝":0.8,"位阶":"重算实力分后保底不低于原位阶降 1 档，受下一部开局最高位阶封顶","门人":"有长存手段者留任老祖，并按鼎盛门庭生成 6 至 8 名新一代高阶与中坚门人"}},{"名":"中兴再起","相位":"中兴","说明":"万年里曾遭时代剧变而一度沉寂，幸得近几代惊才先辈顺势改制，重振声威再起风云。","折算":{"底蕴":0.65,"公库":0.25,"设施":"保留通用及符合下一部时代的设施且等级减 2（最低 1 级，原 1–2 级保留半数），其余转为损毁遗址","产业":"保留半数符合下一部时代的产业且等级减 1（最低 1 级），其余清零","武魂":1,"功法":0.8,"镇宗之宝":0.65,"位阶":"按折算后家底重算实力分，最高不超过原位阶降 1 档","门人":"有长存手段者留任老祖，生成 4 至 6 名锐意进取的新一代骨干门人"}},{"名":"守成","相位":"守成","说明":"万年风雨中谨守先祖基业，虽未再出惊世绝艳之辈，仍平稳过渡至新时代，根基尚存。","折算":{"底蕴":0.55,"公库":0.2,"设施":"保留通用设施等级减 2（最低 1 级，最多保留 4 座正常运转），其余转为 1 级损毁遗址","产业":"保留最多 3 处符合下一部时代的产业且等级降为 1 至 2 级","武魂":1,"功法":0.75,"镇宗之宝":0.55,"位阶":"按折算后家底重算实力分，通常较原位阶降 1 至 2 档","门人":"有长存手段者留任老祖，生成 3 至 5 名稳健守成的新一代门人"}},{"名":"中落","相位":"衰落","说明":"墨守成规未能跟上时代变革，又历数场战乱损耗，昔日外围产业凋零，门庭渐趋衰微。","折算":{"底蕴":0.35,"公库":0.1,"设施":"仅保留祖祠或藏经阁等 1 至 2 座 1 级基础设施正常运转，其余最多留 2 座损毁遗址","产业":"仅保留最多 1 处 1 级基础产业，其余全部散失","武魂":1,"功法":0.55,"镇宗之宝":0.3,"位阶":"按折算后家底重算实力分，通常跌至地方豪强或末流门户","门人":"有长存手段者留任闭死关老祖，仅生成 2 至 3 名勉力支应门庭的门人"}},{"名":"隐世","相位":"守成","说明":"为避灭顶大祸或时代倾轧而主动封闭山门、退隐秘境，外在声势与营生尽散而内蕴犹存。","折算":{"底蕴":0.6,"公库":0.12,"设施":"封闭山门保留护宗、藏经或血脉类设施 2 至 3 座（等级减 2，最低 1 级），声势重置为 10","产业":"外界世俗产业全部舍弃清零（兽族仅留 1 处 1 级伴生领地产业）","武魂":1,"功法":0.85,"镇宗之宝":0.7,"位阶":"按折算后家底重算实力分，对外隐匿不显","门人":"有长存手段者留任老祖，生成 2 至 4 名潜修避世的精锐血亲门人"}},{"名":"覆灭重建","相位":"草创","说明":"万年浩劫中山门被破、典籍焚毁，唯余一脉残裔携信物隐姓埋名，于新时代白手重立。","折算":{"底蕴":0.15,"公库":0.03,"设施":"原有设施尽毁，仅留 1 座 1 级损毁遗址待日后修复，另配 1 座 1 级基础潜修设施","产业":"全部清零","武魂":0.8,"功法":0.35,"镇宗之宝":0.15,"位阶":"重算为草莽微末或末流门户，声势重置为 5","门人":"有长存手段者重伤沉眠或失联，仅余 0 至 1 名相依为命的残存同门"}}],"掷骰":{"基础权重":{"鼎盛延续":8,"中兴再起":14,"守成":26,"中落":25,"隐世":15,"覆灭重建":12},"修正":[{"条件":{"老祖":true},"加":{"鼎盛延续":15,"中兴再起":8,"守成":5,"中落":-8,"隐世":2,"覆灭重建":-8}},{"条件":{"相位":["鼎盛","中兴"]},"加":{"鼎盛延续":8,"守成":5,"中落":-5,"覆灭重建":-4}},{"条件":{"相位":["衰落","覆灭"]},"加":{"鼎盛延续":-6,"中落":8,"隐世":5,"覆灭重建":10}},{"条件":{"位阶至少":"天下名宗"},"加":{"鼎盛延续":8,"中兴再起":5,"守成":4,"覆灭重建":-5}},{"条件":{"位阶至少":"擎天巨擘"},"加":{"鼎盛延续":10,"守成":5,"中落":-5,"覆灭重建":-4}},{"条件":{"底蕴至少":1000},"加":{"鼎盛延续":6,"中兴再起":6,"隐世":4,"覆灭重建":-5}},{"条件":{"底蕴至少":3000},"加":{"鼎盛延续":8,"守成":5,"中落":-6,"覆灭重建":-4}},{"条件":{"传承武魂至少":1},"加":{"守成":5,"隐世":5,"覆灭重建":-3}},{"条件":{"下一部":"斗2"},"加":{"中落":8,"隐世":6,"鼎盛延续":-4}},{"条件":{"下一部":"斗3"},"加":{"中落":10,"隐世":8,"鼎盛延续":-5}},{"条件":{"下一部":"斗4"},"加":{"中兴再起":6,"守成":4,"覆灭重建":-3}}]},"币值":{"斗1":{"金魂币":1},"斗2":{"金魂币":1},"斗3":{"联邦币":1000,"星罗币":3000},"斗4":{"联邦币":2000,"斗罗币":200,"龙马币":100}},"源位":["始源","嫡源","王脉","真脉","支脉","余脉"],"血系":{"龙族":{"本源":"龙神","类别":"神兽","天赋":"气血磅礴、龙鳞护体与万兽臣服之势；近源者兼掌破灭体魄或诸元素创生权柄。","觉醒":{"写法":"层","层数":9,"节奏":"随修为突破、升龙淬体或吞纳龙魂本源逐层纯化龙族气血，满层凝就真龙龙核。"},"形似武魂":["蓝电霸王龙","光明圣龙","黄金圣龙","黑暗圣龙","火龙","白甲地龙"],"可融合":[["金龙王血脉","银龙王血脉"],["光明圣龙血脉","黑暗圣龙血脉"]],"适用":["人类魂师","魂兽","神祇"],"成员":{"龙神血脉":{"源位":"始源","部":["神界","斗3","斗4"],"觉醒":null,"说明":"金银合流重归九彩混沌，统御创生与破灭，万龙跪拜臣服"},"金龙王血脉":{"源位":"嫡源","部":["神界","斗3","斗4"],"觉醒":{"写法":"封印","层数":18,"节奏":"前九道随修为与灵物破封；第九道后每破一道须隔至少一外界年并历生死磨砺，每破两道凝一气血魂环。"},"说明":"承龙神强横体魄、气血与破灭神力，自带十八道神血封印"},"银龙王血脉":{"源位":"嫡源","部":["神界","斗3","斗4"],"觉醒":null,"说明":"承龙神智慧神识与全元素掌控权柄，魂兽共主血统"},"山龙王血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"龙神九子中执掌大地山川重力之王，身化大陆泽被万龙"},"火龙王血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"龙神九子之极致炽火龙主，陨落龙躯化冰火两仪眼阳泉"},"水龙王血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"龙神九子之极致寒水龙主，陨落龙躯化冰火两仪眼阴泉"},"光明龙王血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"龙神九子之神圣光明本源，曙光与光明系真龙返祖极境"},"黑暗龙王血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"龙神九子之纯粹黑暗寂灭龙主，统御暗属性龙族法则"},"空间龙王血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"龙神九子之虚空穿梭龙主，与时间龙王合掌时空权柄"},"时间龙王血脉":{"源位":"王脉","部":["斗4"],"觉醒":null,"说明":"执掌岁月流速扭曲的上位初代龙王血统"},"饕餮神牛血脉":{"源位":"王脉","部":["斗2"],"觉醒":null,"说明":"龙神九子之五饕餮真血，在血脉位格上令帝天亦须服输"},"白龙王血脉":{"源位":"王脉","部":["斗4"],"觉醒":null,"说明":"传说九大龙王之一，执掌锋锐与极速突刺的初代龙王血统"},"金眼黑龙王血脉":{"源位":"真脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"龙神亲卫长兽神帝天一脉，纯血黑暗真龙之首，次于龙神九子"},"黄金龙血脉":{"源位":"真脉","部":["斗2","斗3"],"觉醒":null,"说明":"力量之祖正统纯血真龙血统，兼具极致力量与强横气血"},"光明圣龙血脉":{"源位":"真脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"神圣光明属性上位纯血真龙，蓝电霸王龙良性返祖方向"},"黑暗圣龙血脉":{"源位":"真脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"纯粹黑暗属性上位真龙，与光明圣龙并列圣龙双极"},"深渊魔龙血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"冰海凶兽魔后本体真龙血统，兼具深渊吞噬与冰暗龙躯"},"深渊冰魔龙血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"融合极寒与深渊魔龙本源变异而生的凋零冰龙真脉"},"雷龙血脉":{"源位":"真脉","部":["神界","斗4"],"觉醒":null,"说明":"神禁之地执掌狂雷毁灭之力的远古雷系真龙遗脉"},"天龙血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"龙马星系天龙星王族经升龙柱淬炼传承的上位真龙血统"},"精灵龙血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"亲和天地自然生命元素的灵秀上位真龙血统"},"泰坦龙血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"原恩家族泰坦血统与龙脉交融异变而生的重装真龙血统"},"地狱魔龙血脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"紫姬所属亚龙之首地狱魔龙一脉，魔气森然"},"霸王龙血脉":{"源位":"支脉","部":["斗1","斗2","斗3"],"觉醒":null,"说明":"刚猛暴烈的强攻陆战亚龙血统，不屈战意炽盛"},"亚龙血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"胭脂龙、火龙、翼龙等混杂异族血统的旁支亚龙族裔"},"荆棘龙血脉":{"源位":"余脉","部":["斗4"],"觉醒":null,"说明":"身披反伤骨刺的下位地龙支系，龙血稀薄而坚韧"},"地龙血脉":{"源位":"余脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"匍匐大地、龙族血统传世最薄的远支末裔"}}},"凤凰一脉":{"本源":"凤凰之神","类别":"神兽","天赋":"浴火重塑气血、羽翼御空与极致冰火亲和；濒死之际可燃血激发涅槃生机。","觉醒":{"写法":"层","层数":9,"节奏":"每吞服至阳至寒奇珍或历生死涅槃可进一层，涤除驳杂火毒并提纯真凰羽翼。"},"形似武魂":["火凤凰","邪火凤凰","冰凤凰","天凤"],"可融合":[["雪女血脉","翡翠天鹅血脉"]],"适用":["人类魂师","魂兽","神祇"],"成员":{"凤凰真血":{"源位":"嫡源","部":["神界","英雄","斗4"],"觉醒":null,"说明":"上古神兽凤凰的先天嫡源本源，万禽朝宗"},"十首火凤凰血脉":{"源位":"王脉","部":["斗1","斗2","神界","英雄"],"觉醒":null,"说明":"融汇十首烈阳内丹蜕变的至阳皇者火凤血统"},"火凤凰血脉":{"源位":"真脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"涤尽邪火杂质的纯血七首至九首火凤凰正统"},"冰凤凰血脉":{"源位":"真脉","部":["斗1","斗4","英雄"],"觉醒":null,"说明":"极寒冰晶凝羽的纯血冰凤凰正统血统"},"天凤血脉":{"源位":"真脉","部":["斗3"],"觉醒":null,"说明":"气焰雍容炽烈的高阶天凤真血，具大范围焚天威势"},"翡翠凤凰血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"极寒冰雪与翡翠生机交融而生的生命凋零双极凤脉"},"邪火凤凰血脉":{"源位":"支脉","部":["斗1","斗2"],"觉醒":null,"说明":"血统变异驳杂的火凤支脉，爆发刚猛但受邪火反噬"},"亚凰血脉":{"源位":"余脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"仅存微薄凰鸟遗泽的飞禽远支血统"}}},"玄武一脉":{"本源":"玄武神兽","类别":"神兽","天赋":"绝对防御甲壳、玄冥水雾置换与狂暴血气反震，气血越盛甲御越坚。","觉醒":{"写法":"层","层数":9,"节奏":"于重压绝境或吞纳同源上古灵血时逐层唤醒玄武真躯，满层甲纹化金。"},"形似武魂":["玄冥龟","黄金玳瑁","海龟"],"可融合":[],"适用":["人类魂师","魂兽","神祇"],"成员":{"玄武血脉":{"源位":"王脉","部":["斗2","神界"],"觉醒":null,"说明":"复苏上古北方水土镇世神兽本源的纯正玄武王脉"},"黄金玄武血脉":{"源位":"真脉","部":["斗2"],"觉醒":null,"说明":"黄金玳瑁所携上古神圣金甲血统，重御无双"},"玄冥龟血脉":{"源位":"支脉","部":["斗2","斗3"],"觉醒":null,"说明":"玄武神兽在凡间潜藏流传的混血支系，受心绪激荡可短暂醒脉"}}},"瑞兽一脉":{"本源":"帝皇瑞兽","类别":"神兽","天赋":"命运裁决凝视、气运庇佑反噬敌手，以及光明与极致之火双极致亲和。","觉醒":{"写法":"层","层数":9,"节奏":"随精神力蜕变与气运感召逐层开启命运之眼威能。"},"形似武魂":["金猊","火焰狮"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"帝皇瑞兽血脉":{"源位":"嫡源","部":["斗2"],"觉醒":null,"说明":"星斗大森林气运本源化身，掌命运之眼与神兽记忆接引"},"三眼金猊血脉":{"源位":"王脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"兼具光明极致之火的上古瑞兽本体王脉"},"瑞兽眷属血脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"长年沐浴瑞兽祥瑞之气而沾染一缕命运灵光的伴生支裔"}}},"比蒙一脉":{"本源":"紫晶比蒙","类别":"神兽","天赋":"狂化倍增气血、无视防御的撕裂利爪与震慑百兽的凶戾霸体。","觉醒":{"写法":"层","层数":9,"节奏":"以强横气血与高阶金系灵物淬体，逐层凝实紫晶或暗金毛发战躯。"},"形似武魂":[],"可融合":[],"适用":["人类魂师","魂兽","神祇"],"成员":{"紫晶比蒙血脉":{"源位":"嫡源","部":["英雄","斗4"],"觉醒":null,"说明":"比蒙皇族至高紫晶本源，天生神兽之躯可硬撼神王锋芒"},"黄金比蒙血脉":{"源位":"王脉","部":["斗4"],"觉醒":null,"说明":"上位皇族黄金比蒙真血，暗金气血霸烈无双、专克群兽"},"比蒙巨兽血脉":{"源位":"真脉","部":["斗4","英雄"],"觉醒":null,"说明":"纯血陆战比蒙巨兽血统，力大无穷且凶悍嗜战"}}},"麒麟一脉":{"本源":"天干麒麟","类别":"神兽","天赋":"五行元素无缝流转相生、大五行神光刷落万法，至高处衍化阴阳混沌。","觉醒":{"写法":"层","层数":9,"节奏":"每补全一系阴阳五行属性本源进一层，阴阳齐聚方可窥天干真谛。"},"形似武魂":["火麒麟","水麒麟","玉麒麟"],"可融合":[],"适用":["人类魂师","魂兽","神祇"],"成员":{"天干麒麟血脉":{"源位":"王脉","部":["斗4"],"觉醒":null,"说明":"贯通阴阳十天干五行轮转的至高瑞麟王脉，触及混沌权柄"},"五行麒麟血脉":{"源位":"真脉","部":["斗3","斗4"],"觉醒":null,"说明":"统御金木水火土五行合一的纯正麒麟真血"},"麒麟支脉":{"源位":"支脉","部":["斗3","斗4"],"觉醒":null,"说明":"仅承单一或残缺元素属性的麒麟旁支血统"}}},"寻宝兽脉":{"本源":"寻宝兽","类别":"神兽","天赋":"寻龙辨宝感知天材地宝、绝顶精神幻术拟态及高维空间穿梭。","觉醒":{"写法":"层","层数":9,"节奏":"随吞纳仙灵之气与生命本源滋养，逐层恢复神界奇兽灵识神通。"},"形似武魂":[],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"寻宝兽血脉":{"源位":"王脉","部":["斗4"],"觉醒":null,"说明":"龙神伴生神兽本体血统，精擅天地寻宝与神识幻化"},"空之虫血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"天生亲和空间权柄、可撕裂虚空吞纳能量的太古奇虫真脉"}}},"天使一脉":{"本源":"天使神","类别":"神祇","天赋":"先天高魂力亲和、神圣太阳真火消融邪祟，高空环境大幅增幅。","觉醒":{"写法":"层","层数":9,"节奏":"随神圣信仰淬炼、吸收天使神装或神血洗礼逐层点亮羽翼圣辉。"},"形似武魂":["神圣天使","祈愿天使","四翼天使","炽天使"],"可融合":[],"适用":["人类魂师","神祇"],"成员":{"天使神血脉":{"源位":"始源","部":["斗1","神界"],"觉醒":null,"说明":"初代天使神本源神本体真血，后天继承天使神位者不获此脉"},"六翼天使血脉":{"源位":"王脉","部":["斗1"],"觉醒":null,"说明":"武魂殿千家世代嫡传的天使神直系后裔神血，先天二十级满魂力"},"堕落天使血脉":{"源位":"王脉","部":["斗3","英雄"],"觉醒":null,"说明":"贯通暗黑恶魔位面或异界纯正堕落天使族裔的暗翼王脉"},"神圣天使血脉":{"源位":"支脉","部":["斗2","斗3"],"觉醒":null,"说明":"六翼天使传世久远后的凡间退化支裔，仍存净化邪魂师之威"}}},"海神一脉":{"本源":"海神","类别":"神祇","天赋":"瀚海领域水系掌控、海洋环境生生不息回复及海魂兽天然敬服。","觉醒":{"写法":"层","层数":9,"节奏":"随瀚海神血苏醒或三叉戟亲和度提升逐层激发生命海洋神纹。"},"形似武魂":[],"可融合":[["海神血脉","修罗神血脉"]],"适用":["人类魂师","神祇"],"成员":{"海神本源血脉":{"源位":"始源","部":["斗1","神界"],"觉醒":null,"说明":"初代海神本源神本体真血，后天继承海神神位者不获此脉"},"海神血脉":{"源位":"王脉","部":["斗2","神界","英雄","斗3","斗4"],"觉醒":null,"说明":"海神成神后诞下的直系子女后裔所承神血，蕴黄金三叉戟守护印"},"海神支脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"海神直系后裔隔代繁衍稀释后的远支神裔血统"}}},"修罗一脉":{"本源":"修罗神","类别":"神祇","天赋":"杀气凝实化修罗血剑、破除一切领域幻妄，对恶念邪祟具绝对裁决力。","觉醒":{"写法":"层","层数":9,"节奏":"历经生死杀伐淬炼道心而不堕魔障，逐层凝练暗赤金修罗神意。"},"形似武魂":[],"可融合":[["海神血脉","修罗神血脉"]],"适用":["人类魂师","神祇"],"成员":{"修罗本源血脉":{"源位":"始源","部":["斗1","神界"],"觉醒":null,"说明":"初代修罗神天生杀伐法则凝聚的本源神本体真血"},"修罗神血脉":{"源位":"王脉","部":["神界","英雄","斗3","斗4"],"觉醒":null,"说明":"修罗神直系后代或受修罗神血赐予者所承的杀伐神裔血统"},"杀神血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"修罗神血隔代流传或杀神气血浸润后裔而成的旁支血统"}}},"创世一脉":{"本源":"创世神","类别":"神祇","天赋":"创生与寂灭双极宇宙本源亲和，仙灵之气生生不息回流。","觉醒":{"写法":"层","层数":9,"节奏":"感悟生灭创世本源并凝练先天神核，逐层唤醒初始神种烙印。"},"形似武魂":[],"可融合":[["生命女神血脉","毁灭之神血脉"]],"适用":["人类魂师","神祇"],"成员":{"创世神血脉":{"源位":"始源","部":["神界","英雄"],"觉醒":null,"说明":"创世神本体或生命与毁灭先天初始种子彻底合流的始源真血"},"生命女神血脉":{"源位":"嫡源","部":["神界"],"觉醒":null,"说明":"神界诞生之初先天孕育的生命种子神王本体真血"},"毁灭之神血脉":{"源位":"嫡源","部":["神界"],"觉醒":null,"说明":"神界诞生之初先天孕育的毁灭种子神王本体真血"},"生命亲和血脉":{"源位":"支脉","部":["神界","斗3","斗4"],"觉醒":null,"说明":"受先天生命神血赐予后繁衍流传的生机支脉"}}},"深红一脉":{"本源":"深红之母","类别":"神祇","天赋":"吞噬生灵血能反哺己身、不灭能量重聚及侵蚀同化异种权柄。","觉醒":{"写法":"层","层数":9,"节奏":"每吞纳高浓度位面能量或突破生命阶位可凝练一层深红深渊印记。"},"形似武魂":[],"可融合":[],"适用":["人类魂师","魂兽","神祇"],"成员":{"深红之母血脉":{"源位":"始源","部":["斗4"],"觉醒":null,"说明":"深红之域先天至高母体本体真血，吞噬万界冲击神王境"},"深渊圣君血脉":{"源位":"嫡源","部":["斗3"],"觉醒":null,"说明":"深红之母所孕深渊位面最高主宰真血，执掌超神器天圣裂渊戟"},"深渊帝君血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"深渊位面黑帝、灵帝、智帝等十层上位帝君皇族血统"},"深渊魔裔血脉":{"源位":"支脉","部":["斗3","斗4"],"觉醒":null,"说明":"受深渊或深红本源浸染繁衍的下位生灵与混血支系"}}},"泰坦巨猿":{"本源":"泰坦巨猿皇","类别":"魂兽族裔","天赋":"泰坦苍穹破气血压缩、大地重力领域掌控及钢筋铁骨体魄。","觉醒":{"写法":"层","层数":9,"节奏":"随体魄打磨与气血冲关逐层壮大巨猿真身，满层可化巨魔泰坦法相。"},"形似武魂":["大力猩猩","狂猿","白猿"],"可融合":[["泰坦裔血脉","自然精灵血脉"],["泰坦巨猿血脉","精灵王血脉"]],"适用":["人类魂师","魂兽"],"成员":{"巨魔泰坦血脉":{"源位":"王脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"渡劫突破凶兽至神级层次的泰坦始祖王脉与家族返祖极境"},"泰坦巨猿血脉":{"源位":"真脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"十万年森林之王正统血统及原恩家族完全觉醒的嫡传真脉"},"泰坦雪魔血脉":{"源位":"真脉","部":["斗2"],"觉醒":null,"说明":"迁居极北冰原演化的二十万年上古冰雪泰坦巨魔皇族血统"},"泰坦裔血脉":{"源位":"支脉","部":["斗3","斗4"],"觉醒":null,"说明":"人类与泰坦巨猿后裔世代通婚流传的混血支系，体魄超常"}}},"天青牛蟒":{"本源":"天青牛蟒皇","类别":"魂兽族裔","天赋":"迟缓领域锁定神魂、天青寂灭雷霆轰击与磅礴水雷灵力护体。","觉醒":{"写法":"层","层数":9,"节奏":"引九天雷霆淬体并蓄养森林水木灵气，逐层蜕鳞化角。"},"形似武魂":["碧磷蛇","曼陀罗蛇"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"天青牛蟒血脉":{"源位":"王脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"星斗森林帝皇大明一脉正统王血，修至极境跨越凶兽入神级"},"天青蟒血脉":{"源位":"真脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"承袭纯粹天青水雷血统的上位巨蟒真脉"},"青蟒裔血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"沾染一缕天青雷泽气息的蟒蛇类旁支血统"}}},"冰碧帝皇蝎":{"本源":"冰碧帝皇蝎","类别":"魂兽族裔","天赋":"极致之冰永冻寒气、冰帝之螯破甲重击与冰皇护体寒晶防御。","觉醒":{"写法":"层","层数":9,"节奏":"于极寒核心吞吐万载玄冰髓，逐层剔除杂气凝就碧绿钻晶甲。"},"形似武魂":["冰蝎","紫晶魔蝎","大地魔蝎"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"冰碧帝皇蝎血脉":{"源位":"王脉","部":["斗2","神界"],"觉醒":null,"说明":"四十万年极北冰原帝皇本体王血，天生执掌极致之冰"},"冰碧蝎血脉":{"源位":"真脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"极北核心圈纯血高阶冰碧蝎族裔，寒毒凛冽、甲壳坚逾精金"},"寒蝎支脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"极北外围混杂冰系蝎类的旁支血统"}}},"冰天雪女":{"本源":"冰天雪女","类别":"魂兽族裔","天赋":"天地冰雪权柄天然掌控、风雪无瑕灵躯及大范围极寒降雪增幅。","觉醒":{"写法":"层","层数":9,"节奏":"感悟极北万年风雪真意，逐层澄澈冰雪本源并凝练帝剑寒芒。"},"形似武魂":[],"可融合":[["雪女血脉","翡翠天鹅血脉"]],"适用":["人类魂师","魂兽"],"成员":{"冰天雪女血脉":{"源位":"王脉","部":["斗2","神界","英雄","斗4"],"觉醒":null,"说明":"七十万年极北之主雪帝本体王血，极致冰雪天地精灵本源"},"雪女血脉":{"源位":"真脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"承袭冰天雪女纯粹冰雪灵体血统的正统后裔真脉"},"极北冰灵血脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"极寒冰族或冰雪灵体世代流传稀释的混血支系"}}},"冰蚕一脉":{"本源":"天梦冰蚕","类别":"魂兽族裔","天赋":"精神力上限倍增、精神探测模拟干扰全能，以及极强隐匿敛息。","觉醒":{"写法":"层","层数":9,"节奏":"随精神之海扩容逐道点亮冰蚕金纹，每开一纹大幅拔升灵识上限。"},"形似武魂":["春蚕"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"金纹冰蚕血脉":{"源位":"王脉","部":["斗2","神界"],"觉醒":null,"说明":"天梦冰蚕蜕变十道金纹的百万年精神本源王血"},"冰蚕血脉":{"源位":"余脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"极北寻常冰蚕血统，天生位于食物链底端而擅敛息避祸"}}},"柔骨兔":{"本源":"柔骨魅兔","类别":"魂兽族裔","天赋":"柔韧无骨卸力、短距空间瞬移与瞬间绝对无敌护体。","觉醒":{"写法":"层","层数":9,"节奏":"淬炼全身筋骨柔韧度与气血瞬发力，满层金身圆融无瑕。"},"形似武魂":["柔骨兔","白兔"],"可融合":[],"适用":["人类魂师","魂兽","神祇"],"成员":{"柔骨魅兔血脉":{"源位":"真脉","部":["斗1","神界","英雄","斗4"],"觉醒":null,"说明":"十万年化形皇族正统血统，具瞬移、无敌金身与虚无免疫潜质"},"柔骨兔血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"成年千年至万年柔骨兔族血统，弹跳惊人、身法轻灵"},"凡兔余脉":{"源位":"余脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"血统稀薄的寻常兔类魂兽后裔"}}},"蓝银皇":{"本源":"蓝银皇","类别":"魂兽族裔","天赋":"蓝银领域森罗万象生命吞吐、草木万灵传讯及断肢再生恢复。","觉醒":{"写法":"层","层数":9,"节奏":"受万株蓝银朝拜或生命本源浇灌完成二次觉醒，逐层演化金纹皇藤。"},"形似武魂":["蓝银草"],"可融合":[],"适用":["人类魂师","魂兽","神祇"],"成员":{"黄金古树血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"蓝银皇融合斗罗位面生命核心晋升而成的自然母树王脉"},"蓝银皇血脉":{"源位":"真脉","部":["斗1","斗2","斗3","斗4","神界","英雄"],"觉醒":null,"说明":"植物系帝皇正统血统，叶脉流金，统御天下蓝银草"},"暗黑蓝银草血脉":{"源位":"真脉","部":["斗2"],"觉醒":null,"说明":"蓝银皇血统异变堕入吞噬属性的暗黑变异脉，掠夺草木生机"},"蓝银王血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"八万年以上修为辅佐帝皇统御一方森林的蓝银王族血统"},"蓝银灵脉":{"源位":"余脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"潜藏一缕微弱皇族生机而尚未二次觉醒的潜伏血统"}}},"深海魔鲸":{"本源":"深海魔鲸王","类别":"魂兽族裔","天赋":"深海雷霆重水掌控、鲸吞万物能量炼化体魄及准神级浩瀚气血。","觉醒":{"写法":"层","层数":9,"节奏":"于万丈海渊承受水压雷劫淬炼鲸珠内丹，满层气血化紫金。"},"形似武魂":["蓝鲸","巨鲸"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"深海魔鲸王血脉":{"源位":"王脉","部":["斗1","斗3"],"觉醒":null,"说明":"深海魔鲸王、魔皇及直系圣灵后裔蓝佛子所持海洋霸主最高王脉"},"深海魔鲸血脉":{"源位":"真脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"纯血万年深海魔鲸族裔，体魄如山、水雷狂暴"},"魔鲸裔血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"海洋鲸类魂兽混有深海魔鲸血统的旁支"}}},"魔魂大白鲨":{"本源":"魔魂大白鲨之王","类别":"魂兽族裔","天赋":"海中极速突袭、魔鲨之牙破防撕裂及禁止瞬移的封锁水阵。","觉醒":{"写法":"层","层数":9,"节奏":"随深海搏杀与海神灵光洗礼逐层凝练魔鲨领域与晶莹战躯。"},"形似武魂":["狂鲨","白鲨","锤头鲨"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"魔魂大白鲨王血脉":{"源位":"真脉","部":["斗1","斗4"],"觉醒":null,"说明":"十万年护岛魔鲨皇族血统，海中极速与控水威能卓绝"},"魔魂大白鲨血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"寻常魔魂大白鲨族群血统，凶猛矫健、善于群战"}}},"邪魔虎鲸":{"本源":"邪魔虎鲸王","类别":"魂兽族裔","天赋":"邪魔破浪巨力冲撞、暗水能量腐蚀及凶煞嗜血战意。","觉醒":{"写法":"层","层数":9,"节奏":"在深海血战吞噬强敌气血中逐层强化虎鲸凶煞之躯。"},"形似武魂":["虎鲸"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"邪魔虎鲸王血脉":{"源位":"真脉","部":["斗1","斗3"],"觉醒":null,"说明":"十万年以上深海凶霸皇族血统，体魄凶横力压同阶海兽"},"邪魔虎鲸血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"万年邪魔虎鲸族群血统，凶戾嗜杀、冲击霸道"}}},"翡翠天鹅":{"本源":"翡翠天鹅","类别":"魂兽族裔","天赋":"磅礴生命力灌注起死回生、驱散剧毒侵蚀及抚平生机凋零。","觉醒":{"写法":"层","层数":9,"节奏":"沐浴生命古树灵气并践行救死扶伤，逐层升华翡翠生命本源。"},"形似武魂":["白天鹅","黑天鹅"],"可融合":[["雪女血脉","翡翠天鹅血脉"]],"适用":["人类魂师","魂兽"],"成员":{"翡翠天鹅血脉":{"源位":"王脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"五十万年凶兽碧姬及承其本源者的纯粹治愈王脉"},"灵鹅支脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"带有治愈翡翠灵光的翡翠天鹅混血旁支血统"}}},"暗金恐爪熊":{"本源":"暗金恐爪熊王","类别":"魂兽族裔","天赋":"暗金恐爪无坚不摧撕裂空间、狂暴护体暗金毛皮与越阶搏杀凶威。","觉醒":{"写法":"层","层数":9,"节奏":"以精金矿髓与实战血火磨砺双爪，逐层延展暗金撕天爪芒。"},"形似武魂":["大力金刚熊","大地暴熊","冰熊"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"暗金恐爪熊王血脉":{"源位":"王脉","部":["斗2","斗3"],"觉醒":null,"说明":"四十七万年凶兽熊君本体王血，利爪锋芒可伤巨龙之躯"},"暗金恐爪熊血脉":{"源位":"真脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"纯血暗金恐爪熊族裔，攻防一体，同修为难逢敌手"},"恐爪熊支脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"混有一丝暗金血统的强攻熊类旁支族裔"}}},"妖眼魔树":{"本源":"万妖王","类别":"魂兽族裔","天赋":"妖眼精神震慑迟滞、万枝缠绕吸血噬魂及木系断枝重生。","觉醒":{"写法":"层","层数":9,"节奏":"吞纳高品仙草精粹与地脉木灵，逐层开启树干妖瞳与凶植本源。"},"形似武魂":[],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"万妖王血脉":{"源位":"王脉","部":["斗2"],"觉醒":null,"说明":"五十三万年植物系凶兽霸主万妖王本体王血，精神木毒双绝"},"妖眼魔树血脉":{"源位":"真脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"纯正万年妖眼魔树族裔血统，枝干坚韧、妖瞳惑神"},"绮罗郁金香血脉":{"源位":"真脉","部":["斗1","斗3"],"觉醒":null,"说明":"仙品之王渡劫晋升二十万年凶兽后的雍容花皇真脉"},"雷鸣阎狱藤血脉":{"源位":"真脉","部":["斗3","斗4"],"觉醒":null,"说明":"吞汲九天雷劫成长的狂暴植物系凶兽雷藤真脉"}}},"暗魔邪神虎":{"本源":"暗魔邪神虎","类别":"魂兽族裔","天赋":"至邪黑暗风雷空间时间多系交融、吞噬魂兽内丹进阶与返老还童生死场。","觉醒":{"写法":"层","层数":9,"节奏":"吞噬强敌气血本源淬炼邪神珠，逐层解锁风雷邪暗与时空之力。"},"形似武魂":["白虎","鬼虎","飞天神虎"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"暗魔邪神虎血脉":{"源位":"王脉","部":["斗1"],"觉醒":null,"说明":"承邪神遗泽变异的暗魔邪神虎本体王血，具返老还童邪阵"},"邪神虎支脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"沾染一缕暗黑邪雷气息的虎类变异支系"}}},"三头赤魔獒":{"本源":"赤王","类别":"魂兽族裔","天赋":"三首协同无死角锁定、地狱魔火焚烧神魂与凶悍护主气魄。","觉醒":{"写法":"层","层数":9,"节奏":"吸纳地心熔岩与纯阳火毒淬炼三首妖核，逐层纯化地狱魔焰。"},"形似武魂":["火云犬"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"三头赤魔獒血脉":{"源位":"王脉","部":["斗2"],"觉醒":null,"说明":"三十万年凶兽赤王本体王血，地狱魔火霸烈无匹"},"赤魔獒支脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"混有地狱魔犬血统的火系犬獒旁支族裔"}}},"精灵一脉":{"本源":"精灵王","类别":"魂兽族裔","天赋":"自然万灵亲和、超远距灵觉锁定，以及昼夜双态灵魂恢复。","觉醒":{"写法":"层","层数":9,"节奏":"聆听自然草木脉动并凝练精神灵识，满层蜕变为精灵王体。"},"形似武魂":[],"可融合":[["泰坦裔血脉","自然精灵血脉"],["泰坦巨猿血脉","精灵王血脉"]],"适用":["人类魂师","魂兽"],"成员":{"精灵王血脉":{"源位":"王脉","部":["斗4","英雄"],"觉醒":null,"说明":"精灵一族至高皇者血统，统御森林元素、箭无虚发"},"自然精灵血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"精灵星纯正自然精灵族血统，寿元绵长、精神澄澈"}}}},"原作血脉":{"唐三":[{"部":"斗1","血脉":[{"名":"蓝银灵脉","血系":"蓝银皇","源位":"余脉","浓度":25,"觉醒层":0,"自":"斗罗历2637年04月14日"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":90,"觉醒层":6,"自":"斗罗历2647年08月17日"}]},{"部":"神界","血脉":[{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历22445年"}]},{"部":"英雄","血脉":[{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历22646年10月01日"}]},{"部":"斗4","血脉":[{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历32650年05月07日"}]}],"小舞":[{"部":"斗1","血脉":[{"名":"柔骨魅兔血脉","血系":"柔骨兔","源位":"真脉","浓度":92,"觉醒层":6,"自":"斗罗历2635年"},{"名":"柔骨魅兔血脉","血系":"柔骨兔","源位":"真脉","浓度":96,"觉醒层":9,"自":"斗罗历2655年04月10日"}]},{"部":"神界","血脉":[{"名":"柔骨魅兔血脉","血系":"柔骨兔","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历22445年"}]},{"部":"英雄","血脉":[{"名":"柔骨魅兔血脉","血系":"柔骨兔","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历22646年10月01日"}]},{"部":"斗4","血脉":[{"名":"柔骨魅兔血脉","血系":"柔骨兔","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历32650年05月07日"}]}],"阿银":[{"部":"斗1","血脉":[{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":95,"觉醒层":8,"自":"斗罗历2617年"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":35,"觉醒层":8,"自":"斗罗历2631年01月17日"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":96,"觉醒层":9,"自":"斗罗历2655年04月29日"}]}],"千道流":[{"部":"斗1","血脉":[{"名":"六翼天使血脉","血系":"天使一脉","源位":"王脉","浓度":94,"觉醒层":8,"自":"斗罗历2601年"}]}],"千寻疾":[{"部":"斗1","血脉":[{"名":"六翼天使血脉","血系":"天使一脉","源位":"王脉","浓度":86,"觉醒层":7,"自":"斗罗历2615年"}]}],"千仞雪":[{"部":"斗1","血脉":[{"名":"六翼天使血脉","血系":"天使一脉","源位":"王脉","浓度":95,"觉醒层":7,"自":"斗罗历2619年"},{"名":"六翼天使血脉","血系":"天使一脉","源位":"王脉","浓度":99,"觉醒层":9,"自":"斗罗历2655年05月28日"},{"名":"六翼天使血脉","血系":"天使一脉","源位":"王脉","浓度":55,"觉醒层":9,"自":"斗罗历2655年06月20日"}]}],"马红俊":[{"部":"斗1","血脉":[{"名":"邪火凤凰血脉","血系":"凤凰一脉","源位":"支脉","浓度":62,"觉醒层":2,"自":"斗罗历2643年08月01日"},{"名":"火凤凰血脉","血系":"凤凰一脉","源位":"真脉","浓度":82,"觉醒层":5,"自":"斗罗历2644年09月15日"},{"名":"十首火凤凰血脉","血系":"凤凰一脉","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历2652年10月22日"}]},{"部":"神界","血脉":[{"名":"十首火凤凰血脉","血系":"凤凰一脉","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历22445年"}]}],"大明":[{"部":"斗1","血脉":[{"名":"天青牛蟒血脉","血系":"天青牛蟒","源位":"王脉","浓度":95,"觉醒层":8,"自":"斗罗历前97350年"}]},{"部":"斗3","血脉":[{"名":"天青牛蟒血脉","血系":"天青牛蟒","源位":"王脉","浓度":96,"觉醒层":9,"自":"斗罗历22631年"}]},{"部":"斗4","血脉":[{"名":"天青牛蟒血脉","血系":"天青牛蟒","源位":"王脉","浓度":98,"觉醒层":9,"自":"斗罗历32631年"}]}],"二明":[{"部":"斗1","血脉":[{"名":"泰坦巨猿血脉","血系":"泰坦巨猿","源位":"真脉","浓度":94,"觉醒层":8,"自":"斗罗历前97350年"}]},{"部":"斗3","血脉":[{"名":"巨魔泰坦血脉","血系":"泰坦巨猿","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历22631年"}]},{"部":"斗4","血脉":[{"名":"巨魔泰坦血脉","血系":"泰坦巨猿","源位":"王脉","浓度":97,"觉醒层":9,"自":"斗罗历32631年"}]}],"深海魔鲸王":[{"部":"斗1","血脉":[{"名":"深海魔鲸王血脉","血系":"深海魔鲸","源位":"王脉","浓度":97,"觉醒层":9,"自":"斗罗历前997346年"}]}],"小白":[{"部":"斗1","血脉":[{"名":"魔魂大白鲨王血脉","血系":"魔魂大白鲨","源位":"真脉","浓度":92,"觉醒层":8,"自":"斗罗历2652年07月01日"}]}],"暗魔邪神虎":[{"部":"斗1","血脉":[{"名":"暗魔邪神虎血脉","血系":"暗魔邪神虎","源位":"王脉","浓度":90,"觉醒层":7,"自":"斗罗历2654年05月31日"}]}],"王冬儿":[{"部":"斗2","血脉":[{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":72,"觉醒层":3,"自":"斗罗历12631年08月20日"},{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":90,"觉醒层":8,"自":"斗罗历12638年02月05日"}]}],"王秋儿":[{"部":"斗2","血脉":[{"名":"帝皇瑞兽血脉","血系":"瑞兽一脉","源位":"嫡源","浓度":95,"觉醒层":8,"自":"斗罗历2633年"},{"名":"黄金龙血脉","血系":"龙族","源位":"真脉","浓度":90,"觉醒层":7,"自":"斗罗历12636年04月01日"}]}],"贝贝":[{"部":"斗2","血脉":[{"名":"光明圣龙血脉","血系":"龙族","源位":"真脉","浓度":26,"觉醒层":2,"自":"斗罗历12631年08月15日"},{"名":"光明圣龙血脉","血系":"龙族","源位":"真脉","浓度":88,"觉醒层":7,"自":"斗罗历12638年03月18日"}]}],"穆恩":[{"部":"斗2","血脉":[{"名":"光明圣龙血脉","血系":"龙族","源位":"真脉","浓度":94,"觉醒层":9,"自":"斗罗历12504年07月19日"}]}],"龙逍遥":[{"部":"斗2","血脉":[{"名":"黑暗圣龙血脉","血系":"龙族","源位":"真脉","浓度":94,"觉醒层":9,"自":"斗罗历12390年"}]}],"徐三石":[{"部":"斗2","血脉":[{"名":"玄冥龟血脉","血系":"玄武一脉","源位":"支脉","浓度":68,"觉醒层":3,"自":"斗罗历12631年08月20日"},{"名":"玄武血脉","血系":"玄武一脉","源位":"王脉","浓度":85,"觉醒层":7,"自":"斗罗历12637年07月24日"},{"名":"玄武血脉","血系":"玄武一脉","源位":"王脉","浓度":94,"觉醒层":9,"自":"斗罗历12638年03月18日"}]}],"唐雅":[{"部":"斗2","血脉":[{"名":"蓝银灵脉","血系":"蓝银皇","源位":"余脉","浓度":30,"觉醒层":1,"自":"斗罗历12631年08月15日"},{"名":"暗黑蓝银草血脉","血系":"蓝银皇","源位":"真脉","浓度":78,"觉醒层":6,"自":"斗罗历12632年12月01日"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":86,"觉醒层":7,"自":"斗罗历12640年07月06日"}]}],"马小桃":[{"部":"斗2","血脉":[{"名":"邪火凤凰血脉","血系":"凤凰一脉","源位":"支脉","浓度":75,"觉醒层":4,"自":"斗罗历12631年08月22日"},{"名":"火凤凰血脉","血系":"凤凰一脉","源位":"真脉","浓度":90,"觉醒层":8,"自":"斗罗历12640年06月22日"}]}],"玄老":[{"部":"斗2","血脉":[{"名":"饕餮神牛血脉","血系":"龙族","源位":"王脉","浓度":80,"觉醒层":7,"自":"斗罗历12537年"},{"名":"饕餮神牛血脉","血系":"龙族","源位":"王脉","浓度":94,"觉醒层":9,"自":"斗罗历12637年11月02日"}]}],"叶骨衣":[{"部":"斗2","血脉":[{"名":"神圣天使血脉","血系":"天使一脉","源位":"支脉","浓度":80,"觉醒层":7,"自":"斗罗历12637年"}]}],"南水水":[{"部":"斗2","血脉":[{"名":"地龙血脉","血系":"龙族","源位":"余脉","浓度":74,"觉醒层":6,"自":"斗罗历12612年"}]}],"帝天":[{"部":"斗2","血脉":[{"名":"金眼黑龙王血脉","血系":"龙族","源位":"真脉","浓度":96,"觉醒层":8,"自":"斗罗历12633年"}]},{"部":"斗3","血脉":[{"名":"金眼黑龙王血脉","血系":"龙族","源位":"真脉","浓度":97,"觉醒层":9,"自":"斗罗历22645年"}]},{"部":"斗4","血脉":[{"名":"金眼黑龙王血脉","血系":"龙族","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历32642年12月27日"}]}],"雪帝":[{"部":"斗2","血脉":[{"名":"冰天雪女血脉","血系":"冰天雪女","源位":"王脉","浓度":96,"觉醒层":9,"自":"斗罗历前687363年"}]},{"部":"神界","血脉":[{"名":"冰天雪女血脉","血系":"冰天雪女","源位":"王脉","浓度":96,"觉醒层":9,"自":"斗罗历12645年"}]},{"部":"英雄","血脉":[{"名":"冰天雪女血脉","血系":"冰天雪女","源位":"王脉","浓度":97,"觉醒层":9,"自":"斗罗历22646年10月01日"}]}],"冰帝":[{"部":"斗2","血脉":[{"名":"冰碧帝皇蝎血脉","血系":"冰碧帝皇蝎","源位":"王脉","浓度":94,"觉醒层":9,"自":"斗罗历前387369年"}]},{"部":"神界","血脉":[{"名":"冰碧帝皇蝎血脉","血系":"冰碧帝皇蝎","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历12645年"}]}],"天梦冰蚕":[{"部":"斗2","血脉":[{"名":"金纹冰蚕血脉","血系":"冰蚕一脉","源位":"王脉","浓度":92,"觉醒层":9,"自":"斗罗历前987370年"}]}],"碧姬":[{"部":"斗2","血脉":[{"名":"翡翠天鹅血脉","血系":"翡翠天鹅","源位":"王脉","浓度":93,"觉醒层":8,"自":"斗罗历前567364年"}]},{"部":"斗4","血脉":[{"名":"翡翠天鹅血脉","血系":"翡翠天鹅","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历32642年12月27日"}]}],"熊君":[{"部":"斗2","血脉":[{"名":"暗金恐爪熊王血脉","血系":"暗金恐爪熊","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历前457363年"}]},{"部":"斗3","血脉":[{"名":"暗金恐爪熊王血脉","血系":"暗金恐爪熊","源位":"王脉","浓度":93,"觉醒层":9,"自":"斗罗历22646年"}]}],"万妖王":[{"部":"斗2","血脉":[{"名":"万妖王血脉","血系":"妖眼魔树","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历前517363年"}]}],"赤王":[{"部":"斗2","血脉":[{"名":"三头赤魔獒血脉","血系":"三头赤魔獒","源位":"王脉","浓度":89,"觉醒层":8,"自":"斗罗历前287363年"}]}],"牛天":[{"部":"斗2","血脉":[{"名":"天青牛蟒血脉","血系":"天青牛蟒","源位":"王脉","浓度":93,"觉醒层":9,"自":"斗罗历12636年12月16日"}]}],"泰坦":[{"部":"斗2","血脉":[{"名":"巨魔泰坦血脉","血系":"泰坦巨猿","源位":"王脉","浓度":92,"觉醒层":9,"自":"斗罗历12636年12月16日"}]}],"黄金玳瑁":[{"部":"斗2","血脉":[{"名":"黄金玄武血脉","血系":"玄武一脉","源位":"真脉","浓度":88,"觉醒层":8,"自":"斗罗历前87370年"}]}],"阿泰":[{"部":"斗2","血脉":[{"名":"泰坦雪魔血脉","血系":"泰坦巨猿","源位":"真脉","浓度":90,"觉醒层":8,"自":"斗罗历前197369年"}]}],"唐舞桐":[{"部":"神界","血脉":[{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历22445年"},{"名":"修罗神血脉","血系":"修罗一脉","源位":"王脉","浓度":86,"觉醒层":7,"自":"斗罗历22625年07月17日"}]},{"部":"英雄","血脉":[{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历22646年10月01日"},{"名":"修罗神血脉","血系":"修罗一脉","源位":"王脉","浓度":88,"觉醒层":8,"自":"斗罗历22646年10月01日"}]},{"部":"斗4","血脉":[{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":93,"觉醒层":9,"自":"斗罗历32650年05月07日"},{"名":"修罗神血脉","血系":"修罗一脉","源位":"王脉","浓度":90,"觉醒层":9,"自":"斗罗历32650年05月07日"}]}],"唐舞麟":[{"部":"神界","血脉":[{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":88,"觉醒层":1,"自":"斗罗历22625年07月18日"},{"名":"生命亲和血脉","血系":"创世一脉","源位":"支脉","浓度":90,"觉醒层":3,"自":"斗罗历22625年07月18日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":18,"觉醒层":0,"自":"斗罗历22625年07月19日"}]},{"部":"斗3","血脉":[{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":18,"觉醒层":0,"自":"斗罗历22625年07月19日"},{"名":"蓝银灵脉","血系":"蓝银皇","源位":"余脉","浓度":22,"觉醒层":0,"自":"斗罗历22631年07月18日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":28,"觉醒层":1,"自":"斗罗历22634年12月12日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":35,"觉醒层":2,"自":"斗罗历22639年01月04日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":42,"觉醒层":4,"自":"斗罗历22639年07月19日"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":90,"觉醒层":7,"自":"斗罗历22640年10月20日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":68,"觉醒层":10,"自":"斗罗历22646年03月11日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":88,"觉醒层":16,"自":"斗罗历22648年08月02日"},{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历22648年08月02日"}]},{"部":"斗4","血脉":[{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":88,"觉醒层":16,"自":"斗罗历32631年07月01日"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":94,"觉醒层":9,"自":"斗罗历32631年07月01日"},{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":92,"觉醒层":9,"自":"斗罗历32631年07月01日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":95,"觉醒层":17,"自":"斗罗历32648年07月12日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":100,"觉醒层":18,"自":"斗罗历32650年05月07日"}]}],"毁灭之神":[{"部":"神界","血脉":[{"名":"毁灭之神血脉","血系":"创世一脉","源位":"嫡源","浓度":100,"觉醒层":9,"自":"斗罗历22445年"},{"名":"创世神血脉","血系":"创世一脉","源位":"始源","浓度":100,"觉醒层":9,"自":"斗罗历22625年07月19日"}]}],"生命女神":[{"部":"神界","血脉":[{"名":"生命女神血脉","血系":"创世一脉","源位":"嫡源","浓度":100,"觉醒层":9,"自":"斗罗历22445年"},{"名":"创世神血脉","血系":"创世一脉","源位":"始源","浓度":100,"觉醒层":9,"自":"斗罗历22625年07月19日"}]}],"金龙王":[{"部":"神界","血脉":[{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":100,"觉醒层":18,"自":"斗罗历前5000年"}]}],"银龙王":[{"部":"神界","血脉":[{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":96,"觉醒层":8,"自":"斗罗历前5000年"}]}],"雷龙":[{"部":"神界","血脉":[{"名":"雷龙血脉","血系":"龙族","源位":"真脉","浓度":90,"觉醒层":8,"自":"斗罗历前4500年"}]}],"紫帝":[{"部":"英雄","血脉":[{"名":"紫晶比蒙血脉","血系":"比蒙一脉","源位":"嫡源","浓度":100,"觉醒层":9,"自":"斗罗历22646年10月01日"}]}],"雷翔":[{"部":"英雄","血脉":[{"名":"堕落天使血脉","血系":"天使一脉","源位":"王脉","浓度":96,"觉醒层":9,"自":"斗罗历22646年10月01日"}]}],"墨月":[{"部":"英雄","血脉":[{"名":"堕落天使血脉","血系":"天使一脉","源位":"王脉","浓度":94,"觉醒层":9,"自":"斗罗历22646年10月01日"}]}],"古月娜":[{"部":"斗3","血脉":[{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":75,"觉醒层":4,"自":"斗罗历22631年07月18日"},{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":92,"觉醒层":7,"自":"斗罗历22644年09月11日"},{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":98,"觉醒层":9,"自":"斗罗历22647年02月25日"}]},{"部":"斗4","血脉":[{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":82,"觉醒层":6,"自":"斗罗历32631年01月01日"},{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":100,"觉醒层":9,"自":"斗罗历32649年03月04日"}]}],"原恩夜辉":[{"部":"斗3","血脉":[{"名":"泰坦裔血脉","血系":"泰坦巨猿","源位":"支脉","浓度":78,"觉醒层":4,"自":"斗罗历22631年"},{"名":"堕落天使血脉","血系":"天使一脉","源位":"王脉","浓度":82,"觉醒层":5,"自":"斗罗历22631年"},{"名":"泰坦巨猿血脉","血系":"泰坦巨猿","源位":"真脉","浓度":92,"觉醒层":8,"自":"斗罗历22647年09月01日"}]}],"原恩震天":[{"部":"斗3","血脉":[{"名":"泰坦巨猿血脉","血系":"泰坦巨猿","源位":"真脉","浓度":86,"觉醒层":7,"自":"斗罗历22577年"},{"名":"巨魔泰坦血脉","血系":"泰坦巨猿","源位":"王脉","浓度":90,"觉醒层":9,"自":"斗罗历22647年09月01日"}]}],"原恩天宕":[{"部":"斗3","血脉":[{"名":"泰坦巨猿血脉","血系":"泰坦巨猿","源位":"真脉","浓度":82,"觉醒层":6,"自":"斗罗历22599年"},{"名":"泰坦巨猿血脉","血系":"泰坦巨猿","源位":"真脉","浓度":90,"觉醒层":8,"自":"斗罗历22647年09月01日"}]}],"乐正宇":[{"部":"斗3","血脉":[{"名":"神圣天使血脉","血系":"天使一脉","源位":"支脉","浓度":82,"觉醒层":7,"自":"斗罗历22639年"}]}],"蓝佛子":[{"部":"斗3","血脉":[{"名":"深海魔鲸王血脉","血系":"深海魔鲸","源位":"王脉","浓度":90,"觉醒层":7,"自":"斗罗历22647年07月18日"},{"名":"深海魔鲸王血脉","血系":"深海魔鲸","源位":"王脉","浓度":98,"觉醒层":9,"自":"斗罗历22648年05月15日"}]}],"魔皇":[{"部":"斗3","血脉":[{"名":"深海魔鲸王血脉","血系":"深海魔鲸","源位":"王脉","浓度":94,"觉醒层":8,"自":"斗罗历2655年06月20日"},{"名":"深海魔鲸王血脉","血系":"深海魔鲸","源位":"王脉","浓度":99,"觉醒层":9,"自":"斗罗历22648年05月15日"}]}],"龙跃":[{"部":"斗3","血脉":[{"名":"山龙王血脉","血系":"龙族","源位":"王脉","浓度":88,"觉醒层":7,"自":"斗罗历22631年"}]}],"龙夜月":[{"部":"斗3","血脉":[{"名":"光明圣龙血脉","血系":"龙族","源位":"真脉","浓度":90,"觉醒层":8,"自":"斗罗历22537年"},{"名":"黑暗圣龙血脉","血系":"龙族","源位":"真脉","浓度":90,"觉醒层":8,"自":"斗罗历22537年"}]}],"恩慈":[{"部":"斗3","血脉":[{"名":"光明圣龙血脉","血系":"龙族","源位":"真脉","浓度":89,"觉醒层":8,"自":"斗罗历22570年"}]}],"冷遥茱":[{"部":"斗3","血脉":[{"名":"天凤血脉","血系":"凤凰一脉","源位":"真脉","浓度":88,"觉醒层":8,"自":"斗罗历22639年"}]}],"陈新杰":[{"部":"斗3","血脉":[{"名":"海神支脉","血系":"海神一脉","源位":"支脉","浓度":84,"觉醒层":8,"自":"斗罗历22639年"}]}],"深渊圣君":[{"部":"斗3","血脉":[{"名":"深渊圣君血脉","血系":"深红一脉","源位":"嫡源","浓度":98,"觉醒层":9,"自":"斗罗历6346年"}]}],"黑帝":[{"部":"斗3","血脉":[{"名":"深渊帝君血脉","血系":"深红一脉","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历22646年"}]}],"绮罗郁金香":[{"部":"斗3","血脉":[{"名":"绮罗郁金香血脉","血系":"妖眼魔树","源位":"真脉","浓度":92,"觉醒层":8,"自":"斗罗历22547年"}]}],"雷鸣阎狱藤":[{"部":"斗3","血脉":[{"名":"雷鸣阎狱藤血脉","血系":"妖眼魔树","源位":"真脉","浓度":88,"觉醒层":7,"自":"斗罗历22617年"}]}],"蓝轩宇":[{"部":"斗4","血脉":[{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":62,"觉醒层":2,"自":"斗罗历32631年01月01日"},{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":62,"觉醒层":2,"自":"斗罗历32631年01月01日"},{"名":"龙神血脉","血系":"龙族","源位":"始源","浓度":65,"觉醒层":4,"自":"斗罗历32642年02月25日"},{"名":"龙神血脉","血系":"龙族","源位":"始源","浓度":90,"觉醒层":7,"自":"斗罗历32649年11月16日"},{"名":"龙神血脉","血系":"龙族","源位":"始源","浓度":100,"觉醒层":9,"自":"斗罗历32650年05月07日"}]}],"白秀秀":[{"部":"斗4","血脉":[{"名":"魔魂大白鲨王血脉","血系":"魔魂大白鲨","源位":"真脉","浓度":90,"觉醒层":6,"自":"斗罗历前67000年01月01日"},{"名":"深渊魔龙血脉","血系":"龙族","源位":"真脉","浓度":84,"觉醒层":7,"自":"斗罗历32645年11月20日"},{"名":"深渊冰魔龙血脉","血系":"龙族","源位":"真脉","浓度":96,"觉醒层":9,"自":"斗罗历32649年12月02日"}]}],"蓝梦琴":[{"部":"斗4","血脉":[{"名":"雪女血脉","血系":"冰天雪女","源位":"真脉","浓度":86,"觉醒层":5,"自":"斗罗历32629年"},{"名":"翡翠天鹅血脉","血系":"翡翠天鹅","源位":"王脉","浓度":88,"觉醒层":6,"自":"斗罗历32642年12月28日"},{"名":"翡翠凤凰血脉","血系":"凤凰一脉","源位":"真脉","浓度":93,"觉醒层":8,"自":"斗罗历32645年11月20日"}]}],"原恩辉辉":[{"部":"斗4","血脉":[{"名":"自然精灵血脉","血系":"精灵一脉","源位":"真脉","浓度":84,"觉醒层":4,"自":"斗罗历32630年"},{"名":"泰坦裔血脉","血系":"泰坦巨猿","源位":"支脉","浓度":62,"觉醒层":3,"自":"斗罗历32630年"},{"名":"精灵王血脉","血系":"精灵一脉","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历32642年02月25日"}]}],"刘锋":[{"部":"斗4","血脉":[{"名":"白龙王血脉","血系":"龙族","源位":"王脉","浓度":18,"觉醒层":3,"自":"斗罗历32642年02月25日"},{"名":"白龙王血脉","血系":"龙族","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历32650年01月05日"}]}],"钱磊":[{"部":"斗4","血脉":[{"名":"黄金比蒙血脉","血系":"比蒙一脉","源位":"王脉","浓度":78,"觉醒层":5,"自":"斗罗历32642年02月26日"},{"名":"黄金比蒙血脉","血系":"比蒙一脉","源位":"王脉","浓度":96,"觉醒层":9,"自":"斗罗历32650年01月11日"}]}],"唐雨格":[{"部":"斗4","血脉":[{"名":"五行麒麟血脉","血系":"麒麟一脉","源位":"真脉","浓度":86,"觉醒层":6,"自":"斗罗历32626年"},{"名":"天干麒麟血脉","血系":"麒麟一脉","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历32645年12月11日"}]}],"龙神":[{"部":"斗4","血脉":[{"名":"龙神血脉","血系":"龙族","源位":"始源","浓度":100,"觉醒层":9,"自":"斗罗历前30100000年"}]}],"深红之母":[{"部":"斗4","血脉":[{"名":"深红之母血脉","血系":"深红一脉","源位":"始源","浓度":100,"觉醒层":9,"自":"斗罗历32649年07月01日"}]}],"江炜强":[{"部":"斗4","血脉":[{"名":"火龙王血脉","血系":"龙族","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历32648年09月01日"}]}],"嘉琳":[{"部":"斗4","血脉":[{"名":"火龙王血脉","血系":"龙族","源位":"王脉","浓度":93,"觉醒层":8,"自":"斗罗历32649年12月01日"}]}],"钟志昌":[{"部":"斗4","血脉":[{"名":"光明龙王血脉","血系":"龙族","源位":"王脉","浓度":94,"觉醒层":9,"自":"斗罗历32649年02月20日"}]}],"皇元朗":[{"部":"斗4","血脉":[{"名":"天龙血脉","血系":"龙族","源位":"真脉","浓度":88,"觉醒层":7,"自":"斗罗历32648年09月01日"}]}],"罗镧":[{"部":"斗4","血脉":[{"名":"天龙血脉","血系":"龙族","源位":"真脉","浓度":92,"觉醒层":8,"自":"斗罗历32648年10月01日"}]}],"魔后":[{"部":"斗4","血脉":[{"名":"深渊魔龙血脉","血系":"龙族","源位":"真脉","浓度":92,"觉醒层":8,"自":"斗罗历32642年12月27日"}]}],"蓝冰":[{"部":"斗4","血脉":[{"名":"极北冰灵血脉","血系":"冰天雪女","源位":"支脉","浓度":80,"觉醒层":6,"自":"斗罗历32629年"}]}],"云蓼":[{"部":"斗4","血脉":[{"名":"自然精灵血脉","血系":"精灵一脉","源位":"真脉","浓度":90,"觉醒层":7,"自":"斗罗历32629年"}]}],"原恩光军":[{"部":"斗4","血脉":[{"名":"泰坦龙血脉","血系":"龙族","源位":"真脉","浓度":91,"觉醒层":8,"自":"斗罗历32649年03月04日"}]}],"原恩风雨":[{"部":"斗4","血脉":[{"名":"泰坦巨猿血脉","血系":"泰坦巨猿","源位":"真脉","浓度":85,"觉醒层":7,"自":"斗罗历32625年"}]}],"金妮":[{"部":"斗4","血脉":[{"名":"三眼金猊血脉","血系":"瑞兽一脉","源位":"王脉","浓度":92,"觉醒层":7,"自":"斗罗历32642年12月27日"}]}],"荆棘龙":[{"部":"斗4","血脉":[{"名":"荆棘龙血脉","血系":"龙族","源位":"余脉","浓度":75,"觉醒层":5,"自":"斗罗历32642年12月27日"}]}],"寻宝兽":[{"部":"斗4","血脉":[{"名":"寻宝兽血脉","血系":"寻宝兽脉","源位":"王脉","浓度":94,"觉醒层":9,"自":"斗罗历前95000年"}]}],"唐空空":[{"部":"斗4","血脉":[{"名":"空之虫血脉","血系":"寻宝兽脉","源位":"真脉","浓度":95,"觉醒层":9,"自":"斗罗历前10000年"}]}]},"遗传":{"武魂":{"同武魂":[{"结果":"随父","概率":0.47},{"结果":"随母","概率":0.47},{"结果":"变异","概率":0.04},{"结果":"废武魂","概率":0.02}],"异武魂":[{"结果":"随父","概率":0.42},{"结果":"随母","概率":0.42},{"结果":"双生","概率":0.03},{"结果":"变异","概率":0.08},{"结果":"废武魂","概率":0.04},{"结果":"无武魂","概率":0.01}],"一方废或无":[{"结果":"随父","概率":0.32},{"结果":"随母","概率":0.32},{"结果":"变异","概率":0.1},{"结果":"废武魂","概率":0.18},{"结果":"无武魂","概率":0.08}],"一方双生":[{"结果":"随父","概率":0.38},{"结果":"随母","概率":0.38},{"结果":"双生","概率":0.1},{"结果":"变异","概率":0.1},{"结果":"废武魂","概率":0.03},{"结果":"无武魂","概率":0.01}],"一方神赐":[{"结果":"随父","概率":0.45},{"结果":"随母","概率":0.45},{"结果":"双生","概率":0.04},{"结果":"变异","概率":0.05},{"结果":"废武魂","概率":0.01}]},"万年稀释":{"每千年系数":0.88,"修正":[{"条件":"宗门有血脉类设施","系数":0.96},{"条件":"兴衰档为鼎盛延续","系数":0.95},{"条件":"兴衰档为守成或中兴","系数":0.92},{"条件":"同血系老祖坐镇","系数":0.97}]}},"神赐武魂":["六翼天使","海神"],"进化神级":[{"武魂":"时空之龙","自":["光龙匕","影龙匕"]}],"原作位阶":{"昊天宗":"天下名宗","七宝琉璃宗":"天下名宗","蓝电霸王龙家族":"天下名宗","唐门":"一方名门","力之一族":"一方名门","御之一族":"一方名门","敏之一族":"地方豪强","破之一族":"一方名门","象甲宗":"一流大宗","武魂殿千家":"天下名宗","海神岛":"天下名宗","本体宗":"天下名宗","昊天堡":"天下名宗","九宝琉璃宗":"天下名宗","白虎公爵府":"一流大宗","地龙门":"一方名门","夕水盟":"一流大宗","圣灵教":"天下名宗","冰火魔厨门":"天下名宗","东龙八宗":"擎天巨擘","千古家族":"擎天巨擘","原恩家族":"天下名宗","星罗戴家":"天下名宗","冰族":"一方名门","天龙族":"擎天巨擘","天马族":"擎天巨擘"}};
+const SBC = {"设施":{"冥想聚灵室":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"魂力等级40以下门人在此闭关1外界月折算1.15月修炼进度。","建造":1000,"工期":15,"维护":40,"积累":1},{"级":2,"效果":"魂力等级50以下门人在此闭关1外界月折算1.25月修炼进度。","建造":2500,"工期":30,"维护":90,"积累":2},{"级":3,"效果":"魂力等级60以下门人在此闭关1外界月折算1.35月进度，冥想回魂力加快20%。","建造":5500,"工期":50,"维护":180,"积累":3},{"级":4,"效果":"魂力等级70以下门人在此闭关1外界月折算1.5月进度，吸收魂环心魔风险小幅降低。","建造":11000,"工期":75,"维护":350,"积累":5},{"级":5,"效果":"魂力等级80以下门人在此闭关1外界月折算1.65月进度，魂圣凝聚魂核成功率提升10%。","建造":22000,"工期":110,"维护":680,"积累":8}]},"拟态修炼场·冰火极境":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"冥想聚灵室","等级":2},"等级":[{"级":1,"效果":"冰火属性门人（魂力等级50以下）闭关1外界月折算1.3月进度，其余淬体气血恢复加快10%。","建造":4000,"工期":35,"维护":160,"积累":2},{"级":2,"效果":"冰火属性门人（魂力等级60以下）闭关1外界月折算1.45月进度，体魄抗寒抗火小幅增强。","建造":8500,"工期":60,"维护":320,"积累":4},{"级":3,"效果":"冰火属性门人（魂力等级70以下）闭关1外界月折算1.6月进度，上限年限内吸收魂环爆体风险降15%。","建造":18000,"工期":90,"维护":620,"积累":6},{"级":4,"效果":"冰火属性门人（魂力等级80以下）闭关1外界月折算1.8月进度，服食仙草药力吸收率增15%。","建造":36000,"工期":130,"维护":1150,"积累":9},{"级":5,"效果":"冰火属性门人（魂力等级90以下）闭关1外界月折算2.0月进度，冲击双魂核稳固度提升15%。","建造":70000,"工期":180,"维护":2100,"积累":14}]},"拟态修炼场·千钧重力室":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"冥想聚灵室","等级":1},"等级":[{"级":1,"效果":"2倍重力：魂力等级45以下强攻防御及本体武魂门人闭关1月折算1.25月进度。","建造":2800,"工期":25,"维护":110,"积累":2},{"级":2,"效果":"4倍重力：魂力等级55以下对应门人闭关1月折算1.4月进度，吸收第一二魂环冲击风险降10%。","建造":6000,"工期":45,"维护":220,"积累":3},{"级":3,"效果":"6倍重力：魂力等级70以下对应门人闭关1月折算1.55月进度，体魄抗击打韧性显著提升。","建造":13000,"工期":75,"维护":450,"积累":5},{"级":4,"效果":"10倍重力：魂力等级80以下对应门人闭关1月折算1.75月进度，吸收高阶魂环肉身抗冲击力与契合度增15%。","建造":26000,"工期":110,"维护":880,"积累":8},{"级":5,"效果":"15倍重力：魂力等级90以下对应门人闭关1月折算1.95月进度，本体武魂二次觉醒契机微增。","建造":50000,"工期":150,"维护":1650,"积累":12}]},"拟态修炼场·深海重压池":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"冥想聚灵室","等级":2},"等级":[{"级":1,"效果":"水属性及海魂师门人（魂力等级50以下）闭关1月折算1.3月进度。","建造":3200,"工期":30,"维护":120,"积累":2},{"级":2,"效果":"水属性门人（魂力等级60以下）闭关1月折算1.45月进度，魂力运转滞涩抗性提升。","建造":6800,"工期":50,"维护":250,"积累":3},{"级":3,"效果":"水属性门人（魂力等级70以下）闭关1月折算1.6月进度，持续作战魂力消耗降低5%。","建造":14500,"工期":80,"维护":500,"积累":5},{"级":4,"效果":"水属性门人（魂力等级80以下）闭关1月折算1.75月进度，抗击冲击波与重压能力增强。","建造":29000,"工期":115,"维护":960,"积累":8},{"级":5,"效果":"水属性门人（魂力等级90以下）闭关1月折算1.95月进度，领悟水系自创战技效率提升20%。","建造":56000,"工期":160,"维护":1800,"积累":12}]},"拟态修炼场·九霄雷霆崖":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"冥想聚灵室","等级":2},"等级":[{"级":1,"效果":"雷属性门人（魂力等级50以下）闭关1月折算1.3月进度，非雷系慎入防雷伤。","建造":3600,"工期":30,"维护":140,"积累":2},{"级":2,"效果":"雷属性门人（魂力等级60以下）闭关1月折算1.45月进度，麻痹抗性小幅提升。","建造":7600,"工期":55,"维护":280,"积累":4},{"级":3,"效果":"雷属性门人（魂力等级70以下）闭关1月折算1.6月进度，雷系攻击魂技爆发力微增。","建造":16000,"工期":85,"维护":560,"积累":6},{"级":4,"效果":"雷属性门人（魂力等级80以下）闭关1月折算1.8月进度，雷霆淬体使肉身抗伤韧性稳固提升。","建造":32000,"工期":120,"维护":1050,"积累":9},{"级":5,"效果":"雷属性门人（魂力等级90以下）闭关1月折算2.0月进度，冲击毁灭或雷系极致属性契机微增。","建造":62000,"工期":170,"维护":1950,"积累":13}]},"拟态修炼场·极北玄冰窟":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"冥想聚灵室","等级":2},"等级":[{"级":1,"效果":"冰属性门人（魂力等级50以下）闭关1月折算1.3月进度，平复心浮气躁。","建造":3400,"工期":30,"维护":130,"积累":2},{"级":2,"效果":"冰属性门人（魂力等级60以下）闭关1月折算1.45月进度，精神杂念干扰降低。","建造":7200,"工期":50,"维护":260,"积累":3},{"级":3,"效果":"冰属性门人（魂力等级70以下）闭关1月折算1.6月进度，寒毒反噬概率降低15%。","建造":15000,"工期":80,"维护":520,"积累":5},{"级":4,"效果":"冰属性门人（魂力等级80以下）闭关1月折算1.8月进度，吸收冰系魂环与魂灵契合度提升。","建造":30000,"工期":115,"维护":980,"积累":8},{"级":5,"效果":"冰属性门人（魂力等级90以下）闭关1月折算1.95月进度，极致之冰门人亦享1.4倍修炼速度。","建造":58000,"工期":160,"维护":1850,"积累":12}]},"拟态修炼场·烈阳熔岩窟":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"冥想聚灵室","等级":2},"等级":[{"级":1,"效果":"火及至阳属性门人（魂力等级50以下）闭关1月折算1.3月进度。","建造":3400,"工期":30,"维护":130,"积累":2},{"级":2,"效果":"火及至阳属性门人（魂力等级60以下）闭关1月折算1.45月进度，驱除体内阴寒暗伤。","建造":7200,"工期":50,"维护":260,"积累":3},{"级":3,"效果":"火及至阳属性门人（魂力等级70以下）闭关1月折算1.6月进度，邪火躁动压制效果显著。","建造":15000,"工期":80,"维护":520,"积累":5},{"级":4,"效果":"火及至阳属性门人（魂力等级80以下）闭关1月折算1.8月进度，锻造师在此地火借力更省魂力。","建造":30000,"工期":115,"维护":980,"积累":8},{"级":5,"效果":"火及至阳属性门人（魂力等级90以下）闭关1月折算1.95月进度，极致之火门人亦享1.4倍进度。","建造":58000,"工期":160,"维护":1850,"积累":12}]},"九重试炼塔":{"类别":"修炼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":7,"前置":{"位阶":"地方豪强"},"等级":[{"级":1,"效果":"开放前2层（大魂师级试炼）：30级以下门人实战历练魂技熟练度提升加快15%。","建造":4500,"工期":40,"维护":150,"积累":2},{"级":2,"效果":"开放第3层（魂尊级试炼）：40级以下门人魂技衔接演练效率增20%，突破小瓶颈更顺畅。","建造":9000,"工期":60,"维护":300,"积累":4},{"级":3,"效果":"开放第4层（魂宗级试炼）：50级以下门人团队配合默契提升，组合技磨合期缩短20%。","建造":16000,"工期":85,"维护":520,"积累":6},{"级":4,"效果":"开放第5层（魂王级试炼）：60级以下门人越阶抗压演练，实战中心神动摇率降低。","建造":28000,"工期":115,"维护":880,"积累":8},{"级":5,"效果":"开放第6层（魂帝级试炼）：70级以下门人打磨武魂真身前序感悟，70级关口感悟加快15%。","建造":46000,"工期":150,"维护":1400,"积累":11},{"级":6,"效果":"开放第7至8层（魂圣魂斗罗试炼）：90级以下门人模拟强敌压迫，武魂融合技契合度易精进。","建造":75000,"工期":200,"维护":2200,"积累":15},{"级":7,"效果":"九层全开（封号级幻阵）：95级以下门人印证领域与绝学，冲击封号斗罗心境关成功率增15%。","建造":120000,"工期":260,"维护":3500,"积累":20}]},"地脉灵泉眼":{"类别":"修炼","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"千年以下族中魂兽在此栖息1外界年折算1.3年修为年限增长。","建造":1200,"工期":20,"维护":45,"积累":2},{"级":2,"效果":"万年以下族中魂兽栖息1外界年折算1.45年修为年限增长，轻伤自愈加快。","建造":3000,"工期":40,"维护":110,"积累":3},{"级":3,"效果":"五万年以下族中魂兽栖息1外界年折算1.6年修为年限增长，气血亏空恢复加快25%。","建造":7000,"工期":70,"维护":240,"积累":5},{"级":4,"效果":"十万年以下族中魂兽栖息1外界年折算1.8年修为年限增长，冲击万年关口稳固度提升。","建造":16000,"工期":110,"维护":520,"积累":8},{"级":5,"效果":"十万年及以上凶兽亦可借泉温养本源，全族渡十万年天劫前元气充盈度提升15%。","建造":36000,"工期":160,"维护":1100,"积累":13}]},"万兽试炼谷":{"类别":"修炼","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"地脉灵泉眼","等级":2},"等级":[{"级":1,"效果":"百年至千年族兽入谷搏杀磨砺，魂兽技实战熟练度与扑击凶性提升15%。","建造":2600,"工期":30,"维护":90,"积累":2},{"级":2,"效果":"万年以下族兽入谷淬炼鳞甲筋骨，物理抗打击与抗属性侵蚀能力小幅增强。","建造":5800,"工期":55,"维护":200,"积累":4},{"级":3,"效果":"五万年以下族兽模拟绝境厮杀，濒死激发潜能概率微增，突破万年瓶颈更稳。","建造":13000,"工期":85,"维护":420,"积累":6},{"级":4,"效果":"引劫雷余韵淬体，十万年大限将至的族兽在此备劫可降低10%天劫重创率。","建造":28000,"工期":125,"维护":880,"积累":9},{"级":5,"效果":"凶兽威压与天雷交织，族兽渡十万年及二十万年天劫硬抗生机提升15%（不免天劫）。","建造":58000,"工期":175,"维护":1750,"积累":14}]},"百草灵药园":{"类别":"药园","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"可培育十年药龄灵草，门人日常轻伤休养时间缩短15%，供应丹坊基础药材。","建造":1200,"工期":20,"维护":45,"积累":1},{"级":2,"效果":"可培育百年药龄灵草，宗门药浴汤剂充足，30级以下门人固本修炼微幅加快。","建造":2800,"工期":35,"维护":100,"积累":2},{"级":3,"效果":"可培育五百年药龄佳品灵草，重伤门人驻地疗养恢复速度提升25%。","建造":6200,"工期":60,"维护":210,"积累":4},{"级":4,"效果":"可培育千年药龄珍稀灵草，炼制培元固魂丹药成丹品质提高一成。","建造":13500,"工期":90,"维护":440,"积累":6},{"级":5,"效果":"灵土肥沃可温养近万年药王，每年有小概率催熟一株高药龄奇草入公库物资。","建造":28000,"工期":130,"维护":880,"积累":9}]},"仙草药园":{"类别":"药园","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"百草灵药园","等级":3},"等级":[{"级":1,"效果":"锁住移植仙品药性不流失，千年药龄奇草在此1外界年折算2年药龄生长。","建造":8000,"工期":50,"维护":300,"积累":4},{"级":2,"效果":"万年以下灵草仙苗1外界年折算3年药龄生长，采摘入药保留九成以上精华。","建造":18000,"工期":85,"维护":650,"积累":7},{"级":3,"效果":"可同时温养多株万年仙品药草，门人服食仙草洗髓改善先天魂力或体魄更稳妥。","建造":38000,"工期":130,"维护":1300,"积累":11},{"级":4,"效果":"万年仙品1外界年折算5年药龄生长，可孕育仙草分株种子留存宗门底蕴。","建造":75000,"工期":190,"维护":2500,"积累":16},{"级":5,"效果":"十万年仙草亦可安稳扎根产生灵智而不散本源，仙草旁闭关者修炼速度增30%。","建造":140000,"工期":260,"维护":4500,"积累":22}]},"古树聚灵圃":{"类别":"药园","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"聚拢林间生机，领地百年灵果朱果熟期缩短20%，幼兽体质微增。","建造":1400,"工期":20,"维护":50,"积累":2},{"级":2,"效果":"千年伴生灵植成活率大增，植物系与草食系族兽修为年限增长加快15%。","建造":3200,"工期":40,"维护":115,"积累":3},{"级":3,"效果":"古木垂落生命露华，重伤濒死族兽在树下休养气血恢复速度提升35%。","建造":7200,"工期":70,"维护":250,"积累":5},{"级":4,"效果":"可孕育万年药龄天材地宝，植物系魂兽在此冲击十万年瓶颈成功率增10%。","建造":16500,"工期":110,"维护":540,"积累":8},{"级":5,"效果":"古树冠盖十里生机如海，全族魂兽寿元损耗小幅延缓，伴生奇珍品质跃升。","建造":38000,"工期":160,"维护":1150,"积累":13}]},"百炼锻造坊":{"类别":"锻造","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"可提纯凡铁铸造制式兵刃，1至2级师级锻造师门人日常练锤效率增15%。","建造":1200,"工期":20,"维护":50,"积累":1},{"级":2,"效果":"炉温稳定支撑百锻上品，门人冲击3级大师级（千锻准入）成功率提升10%。","建造":2800,"工期":35,"维护":110,"积累":2},{"级":3,"效果":"配备稀有金属锻造台，3至4级锻造师打出千锻有灵（一品）概率提升15%。","建造":6500,"工期":60,"维护":240,"积累":4},{"级":4,"效果":"引地心真火入炉，5至6级宗匠门人进行灵锻与双金属融锻损耗降低20%。","建造":14000,"工期":90,"维护":500,"积累":6},{"级":5,"效果":"宗匠圣匠级重型工坊，7级圣匠魂锻成功率提升10%，打造神兵利器品质稳固。","建造":30000,"工期":130,"维护":1000,"积累":10}]},"机括暗器坊":{"类别":"锻造","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"百炼锻造坊","等级":1},"等级":[{"级":1,"效果":"可批量打制袖箭、飞蝗石与柳叶刀等手法暗器，门人暗器演练损耗减半。","建造":2000,"工期":25,"维护":80,"积累":2},{"级":2,"效果":"具备板晶发金加工精度，可组装无声袖箭、紧背花装弩与基础机括箭匣。","建造":4500,"工期":45,"维护":180,"积累":3},{"级":3,"效果":"流水精制诸葛神弩与蝠翼轮回零件，30级以下门人佩弩实战越阶自保力大增。","建造":10000,"工期":75,"维护":380,"积累":5},{"级":4,"效果":"可研制子母追魂夺命胆、孔雀翎级高精密机括暗器，成品破防精度提升15%。","建造":22000,"工期":110,"维护":780,"积累":8},{"级":5,"效果":"暗器巅峰秘坊，支撑佛怒唐莲或暴雨梨花针级绝世暗器部件精加工（须图纸材料齐备）。","建造":46000,"工期":155,"维护":1550,"积累":12}]},"斗铠工坊":{"类别":"锻造","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":5,"前置":{"设施":"百炼锻造坊","等级":3},"等级":[{"级":1,"效果":"支撑一字斗铠（全千锻）设计、制作与修理，门人首套一字斗铠契合度起步增5%。","建造":6000,"工期":45,"维护":240,"积累":3},{"级":2,"效果":"支撑千锻一品有灵融合式一字斗铠及二字斗铠（全灵锻）部件铭刻，废件率降15%。","建造":13500,"工期":75,"维护":520,"积累":5},{"级":3,"效果":"支撑二字斗铠成套组装与战损精修，门人温养斗铠提升契合度速度加快20%。","建造":28000,"工期":110,"维护":1050,"积累":8},{"级":4,"效果":"配备圣匠级铭刻台，支撑三字斗铠（全魂锻）制作，斗铠领域激发稳定性提升。","建造":56000,"工期":155,"维护":2000,"积累":12},{"级":5,"效果":"神匠级辅助阵台，支撑四字斗铠（天锻或神锻）雏形塑形与三字升四字重刻法阵。","建造":105000,"工期":210,"维护":3600,"积累":17}]},"神级斗铠孕养台":{"类别":"锻造","适用":["宗门","家族","门派","学院"],"部":["斗4"],"最高等级":3,"前置":{"设施":"斗铠工坊","等级":4},"等级":[{"级":1,"效果":"辅助99级极限斗罗门人温养四字斗铠向五字蜕变，蕴养周期缩短15%（不破硬门槛）。","建造":90000,"工期":180,"维护":3200,"积累":14},{"级":2,"效果":"辅助四融以上神锻金属与斗铠融合，极限及神级门人五字斗铠契合度提升15%。","建造":150000,"工期":240,"维护":5200,"积累":19},{"级":3,"效果":"引聚浩瀚元气辅助百级以上神级门人以神识神力孕养六字斗铠完成终极进化。","建造":240000,"工期":300,"维护":8000,"积累":26}]},"神匠融锻炉":{"类别":"锻造","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":5,"前置":{"设施":"斗铠工坊","等级":2},"等级":[{"级":1,"效果":"辅助双金属融锻，5至6级宗匠门人融锻融合度平均提升3%至5%。","建造":8000,"工期":50,"维护":320,"积累":4},{"级":2,"效果":"辅助三金属融锻与创生灵锻，有灵合金成型率提升15%。","建造":18000,"工期":85,"维护":700,"积累":6},{"级":3,"效果":"支撑7至8级圣匠进行魂锻层次融锻，大幅降低稀有金属炸炉损毁风险。","建造":38000,"工期":130,"维护":1450,"积累":10},{"级":4,"效果":"引动天地元素共鸣，9级神匠在此施行天锻或神锻时气血反噬与休养期缩短25%。","建造":78000,"工期":185,"维护":2800,"积累":15},{"级":5,"效果":"可承载多元稀有金属圣品融锻，为顶层高阶斗铠及准神级兵甲提供核心母材。","建造":145000,"工期":250,"维护":5000,"积累":21}]},"魂导工坊":{"类别":"魂导","适用":["宗门","家族","门派","学院"],"部":["斗2","神界","英雄","斗3","斗4"],"最高等级":6,"前置":null,"等级":[{"级":1,"效果":"可试制1至2级近战远程魂导器，门人练习基础核心法阵铭刻材料损耗降15%。","建造":2600,"工期":25,"维护":100,"积累":2},{"级":2,"效果":"可研制3至4级魂导器（含基础飞行与储物魂导器），魂导师考核通过率增15%。","建造":6000,"工期":45,"维护":230,"积累":3},{"级":3,"效果":"可研制5至6级攻击防御魂导器，门人铭刻复合法阵精神力消耗降低10%。","建造":13500,"工期":75,"维护":500,"积累":5},{"级":4,"效果":"可研制7级重型魂导器与高阶无敌护罩，联动测试安全性大幅提升。","建造":28000,"工期":115,"维护":1050,"积累":8},{"级":5,"效果":"明德堂级高阶实验室，支撑8至9级封号级魂导器研发（须对应修为魂导师主持）。","建造":58000,"工期":165,"维护":2100,"积累":13},{"级":6,"效果":"顶尖魂导枢机房，辅助95级以上大宗师参研十级本命魂导器或正向循环源泉核心。","建造":110000,"工期":230,"维护":4000,"积累":19}]},"定装魂导试验场":{"类别":"魂导","适用":["宗门","家族","门派","学院"],"部":["斗2","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"魂导工坊","等级":3},"等级":[{"级":1,"效果":"安全试射1至3级定装魂导炮弹与诸葛神弩炮，炸膛误伤门人风险降低50%。","建造":5500,"工期":40,"维护":220,"积累":3},{"级":2,"效果":"可测试4至5级定装炮弹及定装干扰弹，远程弹道校准精度提升15%。","建造":12500,"工期":70,"维护":480,"积累":5},{"级":3,"效果":"重型缓冲结界可承受6至7级定装魂导炮弹试爆，定装发射架装填效率提升。","建造":27000,"工期":110,"维护":1000,"积累":8},{"级":4,"效果":"绝密深层靶场，支撑8级定装魂导炮弹及子母追魂高阶机括炮弹定型。","建造":56000,"工期":160,"维护":2050,"积累":12},{"级":5,"效果":"战略级防爆试验区，可安全研发校准9级高阶定装魂导炮弹核心法阵与引信。","建造":115000,"工期":220,"维护":4200,"积累":18}]},"机甲工坊":{"类别":"魂导","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":5,"前置":{"设施":"魂导工坊","等级":2},"等级":[{"级":1,"效果":"可整备保养白级练习机甲与黄级制式机甲，门人机甲基础驾驶入门周期缩短20%。","建造":5000,"工期":40,"维护":200,"积累":3},{"级":2,"效果":"可按门人武魂定制改装紫级专属机甲，机甲战损大修工费降低25%。","建造":12000,"工期":70,"维护":460,"积累":5},{"级":3,"效果":"支撑魂帝灵海境以上门人调试黑级超级机甲，魂灵与机甲中枢协同率提升15%。","建造":26000,"工期":105,"维护":980,"积累":8},{"级":4,"效果":"大师级重装机库，辅助八环以上门人亲手锻刻红级（神级）机甲部件与双甲流外挂。","建造":55000,"工期":155,"维护":2000,"积累":13},{"级":5,"效果":"顶级机甲研发中枢，红级（神级）机甲核心过载耐受度与魂灵融合协同率增15%。","建造":108000,"工期":215,"维护":3900,"积累":18}]},"虚拟战网舱室":{"类别":"魂导","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":5,"前置":{"设施":"魂导工坊","等级":1},"等级":[{"级":1,"效果":"基础模拟舱：门人零肉身伤亡切磋魂技与机甲操控，实战临场经验稳步增长。","建造":3800,"工期":25,"维护":150,"积累":2},{"级":2,"效果":"痛觉拟真30%：还原各类地形与魂兽习性，门人越阶对敌应变与闪避技巧提升。","建造":8200,"工期":45,"维护":320,"积累":4},{"级":3,"效果":"多舱联机战术室：支持7人战队合练阵型与组合技，团队战术磨合效率提升30%。","建造":17500,"工期":75,"维护":660,"积累":6},{"级":4,"效果":"高精度精神接驳：锤炼门人灵通至灵海境精神力控制微操（战败出局仅轻微扣精神）。","建造":36000,"工期":115,"维护":1350,"积累":9},{"级":5,"效果":"全息主脑阵列：可全真推演封号级团战、百台机甲编队协同与大规模攻防战术。","建造":72000,"工期":160,"维护":2600,"积累":14}]},"藏经阁":{"类别":"藏经","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":6,"前置":null,"等级":[{"级":1,"效果":"收录常见魂兽图鉴，门人猎杀或挑选第一二魂环匹配度提高，功法初学速度增10%。","建造":1500,"工期":25,"维护":50,"积累":2},{"级":2,"效果":"完备武魂拟态理论卷宗，门人修习宗门功法熟练度晋升速度提升20%。","建造":3600,"工期":45,"维护":120,"积累":4},{"级":3,"效果":"设内阁秘卷室，长老与核心门人闭关参研时每年可补全残缺宗门功法完整度2至5点。","建造":8000,"工期":75,"维护":260,"积累":6},{"级":4,"效果":"历代封号手札齐备，门人冲击魂圣武魂真身与自创战技领悟效率提升25%。","建造":18000,"工期":110,"维护":550,"积累":10},{"级":5,"效果":"玉简魂导秘藏，宗门功法传承在跨部万年结算时遗失损耗率额外降低15%。","建造":38000,"工期":155,"维护":1150,"积累":15},{"级":6,"效果":"万卷渊薮阁，门人功法修至精通与入微门槛降低，每年稳定厚植高额宗门底蕴。","建造":76000,"工期":210,"维护":2300,"积累":22}]},"观星推演台":{"类别":"藏经","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"藏经阁","等级":2},"等级":[{"级":1,"效果":"灵通境（精神力500点以下）门人夜观冥想，精神力点数日常增长加快15%。","建造":3000,"工期":30,"维护":110,"积累":2},{"级":2,"效果":"灵海境（5000点以下）门人精神之海凝练加快20%，精神属性武魂门人额外增5%。","建造":6800,"工期":55,"维护":240,"积累":4},{"级":3,"效果":"双人或多人在台合演武魂互补气机，武魂融合技契合度打磨速度提升25%。","建造":15000,"工期":85,"维护":500,"积累":6},{"级":4,"效果":"辅助门人冲击灵渊境（5000点）关口，抵御幻境反噬与精神震荡恢复加快30%。","建造":32000,"工期":125,"维护":1020,"积累":9},{"级":5,"效果":"星辉引魂大阵，灵域境（20000点）自生精神领域感悟契机微增，推演绝学事半功倍。","建造":65000,"工期":175,"维护":2000,"积累":14}]},"魂导图谱库":{"类别":"藏经","适用":["宗门","家族","门派","学院"],"部":["斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"藏经阁","等级":2},"等级":[{"级":1,"效果":"收录1至3级标准法阵图谱，门人兼修魂导师或设计师入门时间缩短20%。","建造":2800,"工期":25,"维护":100,"积累":2},{"级":2,"效果":"收录4至6级复合法阵与稀有金属配比表，研制新式魂导器试错成本降15%。","建造":6500,"工期":50,"维护":230,"积累":4},{"级":3,"效果":"收录7级高阶联动核心法阵图谱，门人研制高阶攻击与护身魂导器效率增20%。","建造":14500,"工期":80,"维护":480,"积累":6},{"级":4,"效果":"珍藏8至9级古法回路与精密合金配比秘卷，跨部结算时科技图谱留存率额外增15%。","建造":31000,"工期":120,"维护":980,"积累":10},{"级":5,"效果":"宗门最高技术密档库，支撑门人逆向拆解缴获魂导重器并转化为自研图谱。","建造":64000,"工期":165,"维护":1950,"积累":15}]},"山门哨戒阵":{"类别":"护宗","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"外围暗桩巡防，可提前发觉魂尊以下潜入者，有效阻滞寻常盗匪夜袭。","建造":800,"工期":15,"维护":30,"积累":1},{"级":2,"效果":"布设机括陷阱与迷雾毒障，魂王以下强闯山门将受轻伤迟滞。","建造":2000,"工期":30,"维护":75,"积累":2},{"级":3,"效果":"联动烽火传讯与测魂阵纹，魂帝以下隐匿潜行有六成概率被当场识破。","建造":4800,"工期":50,"维护":170,"积累":3},{"级":4,"效果":"天险铁索锁道，守山门人依托山门险要对魂圣级来敌占「地利」越级条件。","建造":10500,"工期":80,"维护":360,"积累":5},{"级":5,"效果":"重重暗哨锁山，魂斗罗以下难以无声潜入，遭遇突袭时可争取从容撤离时间。","建造":22000,"工期":115,"维护":720,"积累":7}]},"护宗大阵":{"类别":"护宗","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":7,"前置":{"位阶":"地方豪强"},"等级":[{"级":1,"效果":"开启阵幕抵御魂帝级强攻，阵内守山门人持续作战魂力消耗降低10%。","建造":5000,"工期":45,"维护":200,"积累":3},{"级":2,"效果":"地脉光幕合拢可抵御魂圣级围攻，来犯之敌在阵内身法速度与感知受限。","建造":11000,"工期":70,"维护":420,"积累":5},{"级":3,"效果":"可正面硬抗魂斗罗强攻，守山一方自动占据「地利」越级条件。","建造":22000,"工期":100,"维护":820,"积累":7},{"级":4,"效果":"可阻挡初入封号斗罗（91至94级）一时三刻，动用底蕴催动可反震重创来敌。","建造":42000,"工期":140,"维护":1500,"积累":10},{"级":5,"效果":"可抵御95级超级斗罗猛攻，阵内守军当前等效等级视作临时+3（不破99）。","建造":75000,"工期":190,"维护":2600,"积累":14},{"级":6,"效果":"多名封号斗罗主持阵眼时，大阵光壁可正面抗衡99级极限斗罗猛烈轰击。","建造":130000,"工期":250,"维护":4400,"积累":19},{"级":7,"效果":"准神级覆山壁垒，耗底蕴超负荷运转可硬接准神层次全力一击而不破山门。","建造":210000,"工期":320,"维护":7000,"积累":25}]},"魂导炮台防线":{"类别":"护宗","适用":["宗门","家族","门派","学院"],"部":["斗2","英雄","斗3","斗4"],"最高等级":6,"前置":{"设施":"魂导工坊","等级":2},"等级":[{"级":1,"效果":"3级魂导射线塔群交叉齐射，正面压制魂宗级以下敌军集群冲锋。","建造":4500,"工期":35,"维护":180,"积累":2},{"级":2,"效果":"列装改良诸葛神弩炮阵，可密集攒射威胁魂帝级强敌与低空飞行魂导师。","建造":10000,"工期":60,"维护":400,"积累":4},{"级":3,"效果":"6级高能魂导炮配城防联动护罩，阻截魂圣级强敌突袭并分摊轰击伤害。","建造":22000,"工期":95,"维护":850,"积累":6},{"级":4,"效果":"7级远程重炮覆盖五公里防区，重创魂斗罗及高阶飞行魂导师编队。","建造":46000,"工期":135,"维护":1700,"积累":10},{"级":5,"效果":"8级定装发射井与九级护罩中枢联动，可正面威慑并阻遏封号斗罗兵锋。","建造":92000,"工期":190,"维护":3300,"积累":15},{"级":6,"效果":"9级主炮坐镇（高阶炮弹另备），全力齐射之威堪比超级至极限斗罗出手。","建造":170000,"工期":250,"维护":6000,"积累":21}]},"领地守护结界":{"类别":"护宗","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":6,"前置":null,"等级":[{"级":1,"效果":"浓雾迷踪障眼，魂尊以下人类猎魂小队误入领地十有八九迷途退出。","建造":1000,"工期":20,"维护":40,"积累":2},{"级":2,"效果":"毒瘴或寒雾弥漫侵蚀，魂王以下猎魂团闯入每刻持续损耗魂力与体力。","建造":2600,"工期":40,"维护":100,"积累":3},{"级":3,"效果":"群兽气机共鸣示警，魂圣以下踏足领地即刻暴露并受「地利」压制。","建造":6200,"工期":70,"维护":230,"积累":5},{"级":4,"效果":"十万年威压幻阵覆盖，初入封号斗罗孤身闯入亦难锁定核心主巢方位。","建造":14500,"工期":105,"维护":500,"积累":8},{"级":5,"效果":"凶兽本源烙印护持，隔绝远距探测，正面协助族兽抵御超级斗罗级猎杀。","建造":32000,"工期":150,"维护":1050,"积累":12},{"级":6,"效果":"生命核心级禁区壁垒，耗底蕴可引动万兽潮汐反扑99级极限斗罗强敌。","建造":68000,"工期":210,"维护":2200,"积累":18}]},"魂兽园":{"类别":"兽园","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","斗3","斗4"],"最高等级":5,"前置":{"位阶":"地方豪强"},"等级":[{"级":1,"效果":"圈养十年级常见魂兽，新入门孩童辨识魂兽弱点与实战胆魄训练效率增15%。","建造":2200,"工期":30,"维护":90,"积累":1},{"级":2,"效果":"圈养百年级魂兽，持续提供魂兽血肉药膳食材，门人日常气血恢复微增（不直给魂环）。","建造":5000,"工期":55,"维护":200,"积累":3},{"级":3,"效果":"栖息千年级珍稀亚种魂兽，兽武魂门人观摩同源魂兽形神，魂技领悟加快20%。","建造":11500,"工期":85,"维护":440,"积累":5},{"级":4,"效果":"生态稳固可栖养近万年异兽，长期善待喂养时偶有寿终魂兽自愿与门人缔结契约。","建造":25000,"工期":125,"维护":920,"积累":8},{"级":5,"效果":"小位面级生态秘苑，濒危魂兽繁衍栖息，提升宗门与自然派魂兽势力交好概率。","建造":52000,"工期":175,"维护":1850,"积累":12}]},"魂灵塔":{"类别":"兽园","适用":["宗门","家族","门派","学院"],"部":["斗2","斗3","斗4"],"最高等级":6,"前置":{"位阶":"一方名门"},"等级":[{"级":1,"效果":"可温养十年白色与百年黄色魂灵残魂不散，门人融合低阶魂灵契合度提升10%。","建造":5000,"工期":40,"维护":200,"积累":3},{"级":2,"效果":"可温养千年紫色魂灵，灵通境门人融合魂灵时精神力排斥反应降低15%。","建造":11500,"工期":70,"维护":440,"积累":5},{"级":3,"效果":"可长期寄养万年黑色魂灵，门人魂灵受损休眠时在塔内恢复速度加快30%。","建造":25000,"工期":105,"维护":920,"积累":8},{"级":4,"效果":"高阶传灵法阵：自愿契约的魂兽与门人缔结魂灵成功率增20%（仍守精神力容量上限）。","建造":52000,"工期":150,"维护":1850,"积累":12},{"级":5,"效果":"拟态升灵蕴养池：百年与千年魂灵在塔内每年可缓慢增长少量修为年限（不破万年）。","建造":98000,"工期":205,"维护":3400,"积累":17},{"级":6,"效果":"可安稳供奉十万年红环或凶兽橙金魂灵栖居作为护宗灵尊，世代守护宗门传承。","建造":168000,"工期":270,"维护":5600,"积累":23}]},"御兽驯化场":{"类别":"兽园","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":4,"前置":null,"等级":[{"级":1,"效果":"驯养信鸽灵隼与驮马，门人外出公干赶路耗时缩短10%，商队护卫更稳。","建造":900,"工期":15,"维护":35,"积累":1},{"级":2,"效果":"驯养百年鳞马与巡山猎犬，驻地周边百里异动预警提前，派遣差事效率增15%。","建造":2200,"工期":30,"维护":80,"积累":2},{"级":3,"效果":"驯养低阶飞行亚龙或疾风魔狼骑队，敏攻与侦察门人野外追踪搜寻能力大增。","建造":5200,"工期":55,"维护":190,"积累":4},{"级":4,"效果":"成建制灵禽异兽坐骑营，宗门大规模迁徙或驰援产业遇袭时行军速度提升30%。","建造":11500,"工期":85,"维护":400,"积累":6}]},"门人精舍":{"类别":"居所","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"遮风避雨安顿家眷，门人日常精神与气血自然恢复加快10%，防寒暑疫病。","建造":800,"工期":15,"维护":30,"积累":1},{"级":2,"效果":"内设药浴汤池与演武小院，门人归属感稳固，偶发琐事扣减人心的幅度减轻。","建造":2000,"工期":30,"维护":75,"积累":2},{"级":3,"效果":"嫡庶内外院井然有序，招揽外姓良才入门更容易，新生门人幼年夭折率降低。","建造":4600,"工期":50,"维护":165,"积累":3},{"级":4,"效果":"静谧园林配安神熏香，门人走火入魔或精神受创后静养恢复时间缩短25%。","建造":10000,"工期":80,"维护":350,"积累":5},{"级":5,"效果":"钟鸣鼎食的世家大宅气象，宗门声势自然彰显，高阶客卿与供奉更愿留驻。","建造":21000,"工期":115,"维护":700,"积累":8}]},"长老静修峰":{"类别":"居所","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"位阶":"一方名门"},"等级":[{"级":1,"效果":"清净无扰，70级以上长老在此闭关1外界月折算1.15月进度，陈年暗伤不易发作。","建造":4000,"工期":35,"维护":150,"积累":3},{"级":2,"效果":"80级以上长老闭关1外界月折算1.25月进度，高龄门人气血衰败略微延缓。","建造":9000,"工期":60,"维护":330,"积累":5},{"级":3,"效果":"90级以上封号斗罗参悟天地至理效率增20%，冲击95级超级斗罗分水岭契机微增。","建造":20000,"工期":95,"维护":720,"积累":8},{"级":4,"效果":"聚敛浓郁生机温养心脉，未成神高龄封号长老可多延数年坐镇寿数（不改跨部大限）。","建造":42000,"工期":140,"维护":1480,"积累":12},{"级":5,"效果":"供奉殿与海神阁级清修禁地，95级以上强者冲击99级极限斗罗或凝聚第二魂核更稳。","建造":85000,"工期":200,"维护":2900,"积累":18}]},"万兽祖巢":{"类别":"居所","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"稳固族群栖息根基，幼生魂兽破壳或分娩成活率提升15%，伤势恢复加快10%。","建造":900,"工期":15,"维护":35,"积累":1},{"级":2,"效果":"巢穴温润藏风聚气，族中魂兽凝聚人心更稳，吸纳流散同族魂兽投奔更容易。","建造":2200,"工期":35,"维护":85,"积累":3},{"级":3,"效果":"内辟沉睡石窟，重伤或闭关族兽沉睡疗伤速度提升25%，幼兽先天体魄更壮。","建造":5200,"工期":60,"维护":190,"积累":5},{"级":4,"效果":"王庭气象初成，周边低阶魂兽族群敬畏臣服，领地声势与号召力显著增强。","建造":12000,"工期":95,"维护":420,"积累":8},{"级":5,"效果":"霸主级万兽王庭主巢，十万年与凶兽族老沉睡休养可大幅锁住本源气血不泄。","建造":27000,"工期":140,"维护":920,"积累":12}]},"血脉祖地":{"类别":"血脉","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":6,"前置":{"位阶":"一方名门"},"等级":[{"级":1,"效果":"跨部万年换代时血脉每千年稀释系数补正至0.93；新生血亲门人出生浓度微增2点。","建造":6000,"工期":45,"维护":220,"积累":4},{"级":2,"效果":"跨部万年血脉每千年稀释系数补正至0.95；门人入祖地静思唤醒第1层觉醒更容易。","建造":13500,"工期":75,"维护":480,"积累":6},{"级":3,"效果":"跨部万年血脉每千年稀释系数补正至0.96；新生血亲门人出生浓度建议值上浮5点。","建造":28000,"工期":115,"维护":980,"积累":10},{"级":4,"效果":"跨部万年血脉每千年稀释系数补正至0.97；门人闭关触发血脉返祖所需机缘门槛降低。","建造":58000,"工期":160,"维护":1950,"积累":14},{"级":5,"效果":"跨部万年血脉每千年稀释系数补正至0.98；封印式血脉门人冲击封印时气血反噬减轻15%。","建造":110000,"工期":215,"维护":3600,"积累":19},{"级":6,"效果":"本源威压长存，跨部万年血脉每千年稀释系数达0.99，近乎锁住嫡系血统历经万年不衰。","建造":190000,"工期":280,"维护":6200,"积累":26}]},"淬血灵池":{"类别":"血脉","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"百草灵药园","等级":2},"等级":[{"级":1,"效果":"浓度30以下有血脉门人每年药浴1次可提纯浓度1点，无血脉门人亦可强健气血。","建造":3500,"工期":30,"维护":140,"积累":2},{"级":2,"效果":"浓度45以下有血脉门人每年药浴可提纯浓度1至2点，缓解血脉冲突躁动。","建造":7800,"工期":55,"维护":300,"积累":4},{"级":3,"效果":"浓度60以下有血脉门人药浴可提纯浓度2点，血脉魂环技气血消耗恢复加快20%。","建造":16500,"工期":85,"维护":620,"积累":6},{"级":4,"效果":"浓度75以下有血脉门人药浴可稳步提纯浓度2至3点（守单轮上限），跨部稀释略缓。","建造":35000,"工期":125,"维护":1250,"积累":10},{"级":5,"效果":"龙力池级秘浴：浓度85以下门人亦可借宝药精血提纯浓度，冲击血脉返祖成功率增15%。","建造":72000,"工期":175,"维护":2450,"积累":15}]},"血脉圣池":{"类别":"血脉","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":6,"前置":{"设施":"万兽祖巢","等级":2},"等级":[{"级":1,"效果":"跨部万年血脉每千年稀释系数补正至0.94；新生幼兽浸池洗礼出生浓度微增3点。","建造":4500,"工期":35,"维护":170,"积累":3},{"级":2,"效果":"跨部万年血脉每千年稀释系数补正至0.95；浓度50以下族兽浸池每年可提纯1至2点。","建造":10000,"工期":65,"维护":380,"积累":5},{"级":3,"效果":"跨部万年血脉每千年稀释系数补正至0.96；下位亚种族兽浸池触发血脉变异或返祖率微增。","建造":22000,"工期":100,"维护":800,"积累":8},{"级":4,"效果":"跨部万年血脉每千年稀释系数补正至0.97；浓度75以下族兽浸池提纯效率提升，气血暴涨。","建造":46000,"工期":145,"维护":1600,"积累":13},{"级":5,"效果":"跨部万年血脉每千年稀释系数补正至0.98；族兽觉醒上位天赋魂兽技时反噬大幅降低。","建造":92000,"工期":200,"维护":3100,"积累":18},{"级":6,"效果":"神兽本源化生池，跨部万年每千年稀释系数达0.99，王族后裔高概率继承高浓度真血。","建造":165000,"工期":265,"维护":5400,"积累":25}]},"宗门祖祠":{"类别":"祭祀","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"岁时祭祀先祖，门人背叛概率微降，每月稳定积累2点宗门底蕴。","建造":1000,"工期":20,"维护":30,"积累":2},{"级":2,"效果":"镌刻祖训家风，大难临头时人心滑落幅度减缓20%，每月积累4点底蕴。","建造":2500,"工期":40,"维护":75,"积累":4},{"级":3,"效果":"先祖遗泽昭彰，换代交接时新传人获宗门长辈初始好感更高，每月积累7点底蕴。","建造":6000,"工期":65,"维护":180,"积累":7},{"级":4,"效果":"百年香火不绝，动用底蕴护宗时每一百底蕴发挥效力提升15%，每月积累11点底蕴。","建造":14000,"工期":100,"维护":400,"积累":11},{"级":5,"效果":"万世宗祠气象，哪怕遭遇覆灭重立亦能更快重聚旧部人心，每月积累16点底蕴。","建造":30000,"工期":145,"维护":850,"积累":16}]},"神祇祈愿坛":{"类别":"祭祀","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"位阶":"一流大宗"},"等级":[{"级":1,"效果":"凝聚门人祈愿念力，每月积累4点底蕴；有飞升老祖时下界传讯感应更清晰。","建造":8000,"工期":50,"维护":260,"积累":4},{"级":2,"效果":"圣光洗礼心神，门人抵御邪魂师怨灵侵蚀能力增强，每月积累7点底蕴。","建造":18000,"工期":85,"维护":580,"积累":7},{"级":3,"效果":"神赐武魂家族在此觉醒仪式时先天魂力更易贴近高值，每月积累11点底蕴。","建造":38000,"工期":130,"维护":1200,"积累":11},{"级":4,"效果":"若主角身在神界或英雄部，下界投影降临宗门令损耗减轻，每月积累16点底蕴（斗3神界失联期仅留余泽）。","建造":76000,"工期":185,"维护":2400,"积累":16},{"级":5,"效果":"神恩泽被万年（绝不直给神位或神考），镇宗神器存放于坛上时护宗威慑大增，月积23点底蕴。","建造":150000,"工期":250,"维护":4600,"积累":23}]},"先祖兽骨坛":{"类别":"祭祀","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"供奉先祖遗骨，族中魂兽凝聚力稳固，每月积累2点宗门底蕴。","建造":1000,"工期":20,"维护":30,"积累":2},{"级":2,"效果":"骨坛散逸不屈战意，族兽面对强敌恐惧退缩率降低，每月积累4点底蕴。","建造":2600,"工期":40,"维护":80,"积累":4},{"级":3,"效果":"幼兽于骨坛前观想先祖真形，领悟本族传承魂兽技更快，每月积累7点底蕴。","建造":6200,"工期":70,"维护":190,"积累":7},{"级":4,"效果":"遗骸余威镇压气运，动用底蕴请先祖战魂虚影护佑领地时威力增15%，月积11点底蕴。","建造":14500,"工期":105,"维护":420,"积累":11},{"级":5,"效果":"万古龙墓级图腾圣坛，跨部万年结算时族群覆灭风险降低，每月积累17点底蕴。","建造":32000,"工期":150,"维护":900,"积累":17}]},"鉴宝珍藏库":{"类别":"其他","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"位阶":"地方豪强"},"等级":[{"级":1,"效果":"加固地窖暗锁，公库物资遭宵小窃取概率降低30%，药材金属防潮保鲜。","建造":2000,"工期":25,"维护":70,"积累":2},{"级":2,"效果":"配备鉴宝师案台，门人收购或缴获不明古物时识破赝品与辨明暗藏价值概率增25%。","建造":4800,"工期":45,"维护":160,"积累":3},{"级":3,"效果":"铅封玉匣隔绝魂骨与仙草气息外泄，降低因怀璧其罪招致强敌觊觎的风险。","建造":11000,"工期":75,"维护":350,"积累":6},{"级":4,"效果":"断龙石与自毁封门机关齐备，即便山门被破亦可保半数核心物资与镇宗之宝不失。","建造":24000,"工期":115,"维护":750,"积累":9},{"级":5,"效果":"半位面或储物枢机级宝库，跨部万年兴衰结算时镇宗之宝留存率额外提升15%。","建造":52000,"工期":165,"维护":1550,"积累":14}]},"传讯情报堂":{"类别":"其他","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"等级":[{"级":1,"效果":"收集周边城池风声，外地产业遭遇打压或盗匪窥伺时可提前传回预警。","建造":1200,"工期":20,"维护":50,"积累":1},{"级":2,"效果":"铺开行省眼线，寻访野生魂兽踪迹或拍卖会奇珍消息的效率提升20%。","建造":3000,"工期":35,"维护":120,"积累":2},{"级":3,"效果":"设立敏堂级专职暗哨，外交交涉与刺探敌对势力虚实时掌握主动，产业风险率降15%。","建造":7000,"工期":60,"维护":270,"积累":4},{"级":4,"效果":"跨地域严密情报网，邪魂师袭扰、猎魂奇袭或大军压境前必得先机预警。","建造":16000,"工期":95,"维护":580,"积累":7},{"级":5,"效果":"耳目遍及各大帝国或联邦高层，散播舆论单轮提升宗门声势更容易，反间防谍严密。","建造":35000,"工期":140,"维护":1200,"积累":11}]},"星际停泊港":{"类别":"其他","适用":["宗门","家族","门派","学院"],"部":["斗4"],"最高等级":5,"前置":{"位阶":"一流大宗"},"等级":[{"级":1,"效果":"可停靠民用星际穿梭艇与小型运输舰，门人往返母星与各行政星耗时减半。","建造":15000,"工期":60,"维护":550,"积累":4},{"级":2,"效果":"配备护卫舰整备泊位与空天雷达，支撑开启重工殖装船厂与外星采矿调度。","建造":32000,"工期":95,"维护":1150,"积累":7},{"级":3,"效果":"可停靠星际探索舰与流星级攻击舰，星际远航商社遭遇海盗拦截时支援速度大增。","建造":68000,"工期":145,"维护":2400,"积累":11},{"级":4,"效果":"轨道级大型空港，具备战列舰护盾充能与反物质或魂导能源补给能力，威慑一方星域。","建造":135000,"工期":205,"维护":4600,"积累":16},{"级":5,"效果":"母舰级深空星港，可整备三十三天翼级特混舰队，宗门跨星系投送与撤离畅通无阻。","建造":240000,"工期":280,"维护":8200,"积累":24}]}},"产业":{"灵草药堂":{"类别":"药铺","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"地头蛇药商联手压价断供药材，或遭受伤邪魂师夜闯劫药。","等级":[{"级":1,"月产出":{"币值":220,"物资":[{"名称":"金创止血散","数量":2}]},"建造":1800,"工期":15,"维护":35},{"级":2,"月产出":{"币值":480,"物资":[{"名称":"金创止血散","数量":4}]},"建造":4000,"工期":30,"维护":75},{"级":3,"月产出":{"币值":980,"物资":[{"名称":"百年固本草","数量":1}]},"建造":8500,"工期":50,"维护":150},{"级":4,"月产出":{"币值":1950,"物资":[{"名称":"百年固本草","数量":2}]},"建造":17500,"工期":80,"维护":300},{"级":5,"月产出":{"币值":3800,"物资":[{"名称":"五百年灵参","数量":1}]},"建造":35000,"工期":115,"维护":580}]},"奇珍仙药阁":{"类别":"药铺","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"百草灵药园","等级":2},"风险":"珍稀灵草消息走漏易引来强横封号觊觎强买，或卷入权贵毒杀构陷。","等级":[{"级":1,"月产出":{"币值":550,"物资":[{"名称":"百年蕴魂草","数量":1}]},"建造":4800,"工期":30,"维护":90},{"级":2,"月产出":{"币值":1180,"物资":[{"名称":"百年蕴魂草","数量":2}]},"建造":10500,"工期":55,"维护":190},{"级":3,"月产出":{"币值":2400,"物资":[{"名称":"千年洗髓芝","数量":1}]},"建造":22000,"工期":85,"维护":400},{"级":4,"月产出":{"币值":4800,"物资":[{"名称":"千年洗髓芝","数量":2}]},"建造":45000,"工期":120,"维护":820},{"级":5,"月产出":{"币值":9200,"物资":[{"名称":"三千年奇茸药露","数量":1}]},"建造":88000,"工期":165,"维护":1600}]},"培元丹坊":{"类别":"丹坊","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"百草灵药园","等级":1},"风险":"丹师被敌对宗门重金挖角窃方，或火候失控炸炉引燃药材。","等级":[{"级":1,"月产出":{"币值":320,"物资":[{"名称":"回魂培元丸","数量":2}]},"建造":2800,"工期":20,"维护":55},{"级":2,"月产出":{"币值":680,"物资":[{"名称":"回魂培元丸","数量":4}]},"建造":6000,"工期":40,"维护":120},{"级":3,"月产出":{"币值":1400,"物资":[{"名称":"清心宁神丹","数量":2}]},"建造":12800,"工期":65,"维护":250},{"级":4,"月产出":{"币值":2850,"物资":[{"名称":"玄水洗髓丸","数量":1}]},"建造":26000,"工期":95,"维护":500},{"级":5,"月产出":{"币值":5600,"物资":[{"名称":"玄水洗髓丸","数量":2}]},"建造":52000,"工期":135,"维护":980}]},"秘传灵膏坊":{"类别":"丹坊","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"位阶":"一方名门"},"风险":"上游魂兽骨髓货源断绝导致停炉，或仿冒劣膏流入市面折损声势。","等级":[{"级":1,"月产出":{"币值":620,"物资":[{"名称":"壮骨气血膏","数量":2}]},"建造":5500,"工期":35,"维护":110},{"级":2,"月产出":{"币值":1320,"物资":[{"名称":"壮骨气血膏","数量":3}]},"建造":12000,"工期":60,"维护":240},{"级":3,"月产出":{"币值":2700,"物资":[{"名称":"凝神蕴脉膏","数量":2}]},"建造":25000,"工期":90,"维护":480},{"级":4,"月产出":{"币值":5400,"物资":[{"名称":"万年兽髓灵膏","数量":1}]},"建造":50000,"工期":130,"维护":950},{"级":5,"月产出":{"币值":10500,"物资":[{"名称":"万年兽髓灵膏","数量":2}]},"建造":98000,"工期":180,"维护":1850}]},"精铁兵甲铺":{"类别":"锻造铺","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄"],"最高等级":5,"前置":null,"风险":"战乱时易被帝国官军强行征调铁匠与军械，或遭铁匠协会排挤。","等级":[{"级":1,"月产出":{"币值":240,"物资":[{"名称":"百炼精铁锭","数量":2}]},"建造":2000,"工期":15,"维护":40},{"级":2,"月产出":{"币值":520,"物资":[{"名称":"百炼精铁锭","数量":4}]},"建造":4400,"工期":30,"维护":85},{"级":3,"月产出":{"币值":1080,"物资":[{"名称":"寒心铁精","数量":1}]},"建造":9200,"工期":55,"维护":180},{"级":4,"月产出":{"币值":2200,"物资":[{"名称":"寒心铁精","数量":2}]},"建造":19000,"工期":85,"维护":360},{"级":5,"月产出":{"币值":4300,"物资":[{"名称":"深海沉银胚","数量":1}]},"建造":38000,"工期":120,"维护":700}]},"机括暗器行":{"类别":"锻造铺","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2"],"最高等级":5,"前置":{"设施":"机括暗器坊","等级":1},"风险":"武魂殿或敌国密探潜入窃取机括图纸，或因军火流向引来朝廷猜忌。","等级":[{"级":1,"月产出":{"币值":420,"物资":[{"名称":"精铁弩箭匣","数量":2}]},"建造":3600,"工期":25,"维护":70},{"级":2,"月产出":{"币值":900,"物资":[{"名称":"无声袖箭","数量":2}]},"建造":7800,"工期":45,"维护":150},{"级":3,"月产出":{"币值":1880,"物资":[{"名称":"诸葛神弩","数量":1}]},"建造":16500,"工期":75,"维护":320},{"级":4,"月产出":{"币值":3800,"物资":[{"名称":"诸葛神弩","数量":2}]},"建造":34000,"工期":110,"维护":650},{"级":5,"月产出":{"币值":7500,"物资":[{"名称":"子母追魂夺命胆","数量":1}]},"建造":68000,"工期":150,"维护":1300}]},"千锻金属行":{"类别":"锻造铺","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":6,"前置":{"设施":"百炼锻造坊","等级":2},"风险":"锻造师协会严查品级认证，或稀有原矿暴涨挤压加工利润。","等级":[{"级":1,"月产出":{"币值":380,"物资":[{"名称":"百锻沉银块","数量":2}]},"建造":3200,"工期":20,"维护":65},{"级":2,"月产出":{"币值":820,"物资":[{"名称":"千锻钨钢","数量":1}]},"建造":7000,"工期":40,"维护":140},{"级":3,"月产出":{"币值":1700,"物资":[{"名称":"千锻沉银","数量":1}]},"建造":15000,"工期":65,"维护":300},{"级":4,"月产出":{"币值":3500,"物资":[{"名称":"千锻一品有灵金属","数量":1}]},"建造":31000,"工期":95,"维护":620},{"级":5,"月产出":{"币值":7000,"物资":[{"名称":"灵锻稀有合金","数量":1}]},"建造":64000,"工期":135,"维护":1250},{"级":6,"月产出":{"币值":13500,"物资":[{"名称":"魂锻金属胚","数量":1}]},"建造":125000,"工期":185,"维护":2400}]},"奇珍拍卖场":{"类别":"拍卖行","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":6,"前置":{"位阶":"一方名门"},"风险":"压轴重宝现世易引来强盗团或封号强者半路截杀买主、冲击拍场。","等级":[{"级":1,"月产出":{"币值":780,"物资":[]},"建造":7000,"工期":40,"维护":150},{"级":2,"月产出":{"币值":1680,"物资":[]},"建造":15000,"工期":70,"维护":320},{"级":3,"月产出":{"币值":3500,"物资":[{"名称":"百年奇珍匣","数量":1}]},"建造":32000,"工期":105,"维护":680},{"级":4,"月产出":{"币值":7200,"物资":[{"名称":"千年奇珍匣","数量":1}]},"建造":66000,"工期":150,"维护":1400},{"级":5,"月产出":{"币值":14200,"物资":[{"名称":"稀有金属精粹","数量":1}]},"建造":130000,"工期":200,"维护":2800},{"级":6,"月产出":{"币值":26500,"物资":[{"名称":"万年压轴宝材","数量":1}]},"建造":240000,"工期":260,"维护":5200}]},"黑市暗拍会":{"类别":"拍卖行","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","斗3","斗4"],"最高等级":5,"前置":{"位阶":"地方豪强"},"风险":"极易遭帝国军警或执法队围剿查封，亦常被邪魂师黑吃黑血洗。","等级":[{"级":1,"月产出":{"币值":560,"物资":[]},"建造":4500,"工期":25,"维护":90},{"级":2,"月产出":{"币值":1220,"物资":[]},"建造":9800,"工期":45,"维护":200},{"级":3,"月产出":{"币值":2550,"物资":[{"名称":"暗市秘宝囊","数量":1}]},"建造":21000,"工期":75,"维护":420},{"级":4,"月产出":{"币值":5200,"物资":[{"名称":"违禁定装核心","数量":1}]},"建造":44000,"工期":115,"维护":880},{"级":5,"月产出":{"币值":10200,"物资":[{"名称":"秘藏古残卷","数量":1}]},"建造":88000,"工期":160,"维护":1750}]},"精铁矿山":{"类别":"矿脉","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"地底坑道坍塌透水伤及矿工，或挖通地穴惊醒潜伏的千年穴居魂兽。","等级":[{"级":1,"月产出":{"币值":260,"物资":[{"名称":"精铁原矿","数量":5}]},"建造":2200,"工期":20,"维护":45},{"级":2,"月产出":{"币值":560,"物资":[{"名称":"精铁原矿","数量":10}]},"建造":4800,"工期":40,"维护":95},{"级":3,"月产出":{"币值":1180,"物资":[{"名称":"板晶伴生矿","数量":2}]},"建造":10200,"工期":65,"维护":200},{"级":4,"月产出":{"币值":2400,"物资":[{"名称":"乌钢母矿","数量":2}]},"建造":21500,"工期":95,"维护":420},{"级":5,"月产出":{"币值":4700,"物资":[{"名称":"寒铁髓矿","数量":2}]},"建造":43000,"工期":135,"维护":820}]},"稀有金属矿脉":{"类别":"矿脉","适用":["宗门","家族","门派","学院"],"部":["斗2","斗3","斗4"],"最高等级":6,"前置":{"位阶":"地方豪强"},"风险":"极易遭日月皇室、联邦军工财团或敌对大宗巧取豪夺与武装侵占。","等级":[{"级":1,"月产出":{"币值":650,"物资":[{"名称":"沉银原矿","数量":2}]},"建造":6000,"工期":35,"维护":120},{"级":2,"月产出":{"币值":1400,"物资":[{"名称":"星银原矿","数量":2}]},"建造":13000,"工期":60,"维护":260},{"级":3,"月产出":{"币值":2950,"物资":[{"名称":"水晶银矿","数量":2}]},"建造":27500,"工期":95,"维护":550},{"级":4,"月产出":{"币值":6000,"物资":[{"名称":"秘银精矿","数量":2}]},"建造":56000,"工期":135,"维护":1100},{"级":5,"月产出":{"币值":12000,"物资":[{"名称":"金晶伴生矿","数量":1}]},"建造":110000,"工期":185,"维护":2200},{"级":6,"月产出":{"币值":22500,"物资":[{"名称":"天星铁精粹","数量":1}]},"建造":205000,"工期":245,"维护":4200}]},"源龙晶石矿场":{"类别":"矿脉","适用":["宗门","家族","门派","学院"],"部":["斗4"],"最高等级":6,"前置":{"位阶":"一流大宗"},"风险":"外星野生源龙兽潮暴动冲击矿区，或遭星际海盗与龙马星系强族袭掠。","等级":[{"级":1,"月产出":{"币值":1100,"物资":[{"名称":"星际稀有原矿","数量":3}]},"建造":10000,"工期":45,"维护":220},{"级":2,"月产出":{"币值":2350,"物资":[{"名称":"高能灵晶","数量":2}]},"建造":21500,"工期":75,"维护":460},{"级":3,"月产出":{"币值":4900,"物资":[{"名称":"空源晶碎块","数量":1}]},"建造":45000,"工期":115,"维护":950},{"级":4,"月产出":{"币值":9800,"物资":[{"名称":"龙源金原矿","数量":1}]},"建造":92000,"工期":160,"维护":1950},{"级":5,"月产出":{"币值":19000,"物资":[{"名称":"提纯龙源晶","数量":1}]},"建造":180000,"工期":215,"维护":3800},{"级":6,"月产出":{"币值":35000,"物资":[{"名称":"高阶源龙核心晶","数量":1}]},"建造":330000,"工期":280,"维护":7000}]},"伴生灵晶矿窟":{"类别":"矿脉","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"人类高阶寻矿猎魂团循灵气波动潜入盗采，或异种地底魂兽争巢。","等级":[{"级":1,"月产出":{"币值":240,"物资":[{"名称":"地脉灵石","数量":2}]},"建造":1800,"工期":20,"维护":35},{"级":2,"月产出":{"币值":520,"物资":[{"名称":"地脉灵石","数量":4}]},"建造":4000,"工期":35,"维护":75},{"级":3,"月产出":{"币值":1120,"物资":[{"名称":"千年寒髓玉","数量":1}]},"建造":8800,"工期":60,"维护":165},{"级":4,"月产出":{"币值":2300,"物资":[{"名称":"千年寒髓玉","数量":2}]},"建造":18500,"工期":95,"维护":340},{"级":5,"月产出":{"币值":4600,"物资":[{"名称":"万年地心髓晶","数量":1}]},"建造":38000,"工期":135,"维护":700}]},"行省陆路商队":{"类别":"商队","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2"],"最高等级":5,"前置":null,"风险":"途经荒山易遭狼盗、马贼或堕落魂师劫镖，两国交战时关隘封锁断路。","等级":[{"级":1,"月产出":{"币值":230,"物资":[]},"建造":1800,"工期":15,"维护":40},{"级":2,"月产出":{"币值":500,"物资":[]},"建造":4000,"工期":30,"维护":85},{"级":3,"月产出":{"币值":1050,"物资":[{"名称":"异域特产礼匣","数量":1}]},"建造":8600,"工期":50,"维护":180},{"级":4,"月产出":{"币值":2150,"物资":[{"名称":"异域特产礼匣","数量":2}]},"建造":18000,"工期":80,"维护":370},{"级":5,"月产出":{"币值":4200,"物资":[{"名称":"跨国珍稀矿药箱","数量":1}]},"建造":36000,"工期":115,"维护":720}]},"魂导列车货运线":{"类别":"商队","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":5,"前置":{"位阶":"地方豪强"},"风险":"邪魂师恐怖袭击炸毁铁轨劫车（如圣灵教袭车），或联邦市政严查扣货。","等级":[{"级":1,"月产出":{"币值":420,"物资":[]},"建造":3500,"工期":25,"维护":75},{"级":2,"月产出":{"币值":920,"物资":[]},"建造":7600,"工期":45,"维护":160},{"级":3,"月产出":{"币值":1950,"物资":[{"名称":"魂导工业备件","数量":2}]},"建造":16500,"工期":75,"维护":340},{"级":4,"月产出":{"币值":4000,"物资":[{"名称":"高纯稀有金属箱","数量":1}]},"建造":34000,"工期":110,"维护":700},{"级":5,"月产出":{"币值":7800,"物资":[{"名称":"高纯稀有金属箱","数量":2}]},"建造":68000,"工期":150,"维护":1400}]},"民用魂导器厂":{"类别":"魂导器厂","适用":["宗门","家族","门派","学院"],"部":["斗2","斗3","斗4"],"最高等级":5,"前置":{"设施":"魂导工坊","等级":1},"风险":"同行巨头发起专利诉讼与价格战倾销，或核心铭刻技师遭高薪挖走。","等级":[{"级":1,"月产出":{"币值":360,"物资":[{"名称":"民用魂导阵盘","数量":2}]},"建造":3000,"工期":25,"维护":65},{"级":2,"月产出":{"币值":780,"物资":[{"名称":"魂导通讯器","数量":2}]},"建造":6600,"工期":45,"维护":140},{"级":3,"月产出":{"币值":1650,"物资":[{"名称":"一立方储物戒","数量":1}]},"建造":14200,"工期":70,"维护":300},{"级":4,"月产出":{"币值":3400,"物资":[{"名称":"民用魂导汽车核心","数量":1}]},"建造":29500,"工期":105,"维护":620},{"级":5,"月产出":{"币值":6800,"物资":[{"名称":"十立方高阶储物镯","数量":1}]},"建造":60000,"工期":145,"维护":1250}]},"军工魂导兵工厂":{"类别":"魂导器厂","适用":["宗门","家族","门派","学院"],"部":["斗2","英雄","斗3","斗4"],"最高等级":6,"前置":{"设施":"魂导工坊","等级":3},"风险":"定装弹药库一旦失火或遇袭将引发毁灭爆炸，且受帝国或联邦军部严密监管。","等级":[{"级":1,"月产出":{"币值":720,"物资":[{"名称":"3级魂导射线枪","数量":1}]},"建造":6500,"工期":40,"维护":140},{"级":2,"月产出":{"币值":1550,"物资":[{"名称":"4级护身魂导罩","数量":1}]},"建造":14000,"工期":65,"维护":300},{"级":3,"月产出":{"币值":3250,"物资":[{"名称":"4级定装魂导炮弹","数量":1}]},"建造":30000,"工期":100,"维护":640},{"级":4,"月产出":{"币值":6600,"物资":[{"名称":"5级定装魂导炮弹","数量":1}]},"建造":62000,"工期":140,"维护":1300},{"级":5,"月产出":{"币值":13200,"物资":[{"名称":"6级定装魂导炮弹","数量":1}]},"建造":122000,"工期":195,"维护":2600},{"级":6,"月产出":{"币值":24800,"物资":[{"名称":"7级定装魂导炮弹","数量":1}]},"建造":230000,"工期":255,"维护":4900}]},"定制斗铠坊":{"类别":"斗铠工坊","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":6,"前置":{"设施":"斗铠工坊","等级":2},"风险":"高阶客户定制部件若铭刻失败须赔付天价违约金，或遭传灵塔与同业封杀。","等级":[{"级":1,"月产出":{"币值":800,"物资":[]},"建造":7200,"工期":40,"维护":160},{"级":2,"月产出":{"币值":1750,"物资":[{"名称":"千锻斗铠修复件","数量":1}]},"建造":15500,"工期":70,"维护":340},{"级":3,"月产出":{"币值":3650,"物资":[{"名称":"一字斗铠标准胚件","数量":1}]},"建造":33000,"工期":105,"维护":720},{"级":4,"月产出":{"币值":7400,"物资":[{"名称":"灵锻斗铠修复件","数量":1}]},"建造":68000,"工期":145,"维护":1480},{"级":5,"月产出":{"币值":14800,"物资":[{"名称":"二字斗铠核心胚件","数量":1}]},"建造":135000,"工期":200,"维护":2900},{"级":6,"月产出":{"币值":27500,"物资":[{"名称":"魂锻斗铠精修匣","数量":1}]},"建造":250000,"工期":265,"维护":5400}]},"制式机甲制造厂":{"类别":"机甲厂","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":6,"前置":{"设施":"机甲工坊","等级":2},"风险":"联邦军方削减采购订单引发产能积压，或机甲师协会抽检曝出动力炉缺陷。","等级":[{"级":1,"月产出":{"币值":700,"物资":[{"名称":"白级机甲备用件","数量":2}]},"建造":6200,"工期":35,"维护":140},{"级":2,"月产出":{"币值":1520,"物资":[{"名称":"黄级机甲动力核心","数量":1}]},"建造":13500,"工期":65,"维护":300},{"级":3,"月产出":{"币值":3200,"物资":[{"名称":"黄级制式机甲整机","数量":1}]},"建造":29000,"工期":100,"维护":640},{"级":4,"月产出":{"币值":6500,"物资":[{"名称":"紫级机甲改装套件","数量":1}]},"建造":60000,"工期":140,"维护":1300},{"级":5,"月产出":{"币值":13000,"物资":[{"名称":"紫级专属机甲骨架","数量":1}]},"建造":120000,"工期":195,"维护":2600},{"级":6,"月产出":{"币值":24500,"物资":[{"名称":"黑级机甲合金装甲包","数量":1}]},"建造":225000,"工期":255,"维护":4800}]},"重工殖装船厂":{"类别":"机甲厂","适用":["宗门","家族","门派","学院"],"部":["斗4"],"最高等级":6,"前置":{"设施":"星际停泊港","等级":2},"风险":"斗罗联邦舰队战时强行军管船坞，或深红之域与敌对间谍破坏星港船台。","等级":[{"级":1,"月产出":{"币值":1250,"物资":[{"名称":"星际战机护盾模块","数量":1}]},"建造":11500,"工期":50,"维护":260},{"级":2,"月产出":{"币值":2700,"物资":[{"名称":"高能推进引擎","数量":1}]},"建造":25000,"工期":85,"维护":560},{"级":3,"月产出":{"币值":5600,"物资":[{"名称":"制式星际侦察机","数量":1}]},"建造":52000,"工期":125,"维护":1150},{"级":4,"月产出":{"币值":11200,"物资":[{"名称":"流星级星际战机组件","数量":1}]},"建造":105000,"工期":175,"维护":2300},{"级":5,"月产出":{"币值":21800,"物资":[{"名称":"护卫舰主炮阵列","数量":1}]},"建造":205000,"工期":230,"维护":4500},{"级":6,"月产出":{"币值":39000,"物资":[{"名称":"正向循环源泉核心","数量":1}]},"建造":380000,"工期":300,"维护":8200}]},"灵谷农庄":{"类别":"田庄","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"旱涝蝗灾导致当季歉收萧条，或流窜魂兽踩踏庄稼惊扰佃户。","等级":[{"级":1,"月产出":{"币值":130,"物资":[{"名称":"精白灵米","数量":5}]},"建造":900,"工期":15,"维护":20},{"级":2,"月产出":{"币值":280,"物资":[{"名称":"精白灵米","数量":10}]},"建造":2000,"工期":25,"维护":40},{"级":3,"月产出":{"币值":580,"物资":[{"名称":"温血兽脯","数量":4}]},"建造":4300,"工期":45,"维护":85},{"级":4,"月产出":{"币值":1180,"物资":[{"名称":"百年灵穗米","数量":2}]},"建造":9000,"工期":70,"维护":175},{"级":5,"月产出":{"币值":2350,"物资":[{"名称":"百年灵穗米","数量":5}]},"建造":18500,"工期":100,"维护":350}]},"百果灵木园":{"类别":"田庄","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"寒潮霜冻冻伤灵木花期，或飞禽类魂兽成群啄食将熟灵果。","等级":[{"级":1,"月产出":{"币值":150,"物资":[{"名称":"百花灵酿","数量":2}]},"建造":1100,"工期":15,"维护":25},{"级":2,"月产出":{"币值":330,"物资":[{"名称":"百花灵酿","数量":4}]},"建造":2400,"工期":30,"维护":50},{"级":3,"月产出":{"币值":680,"物资":[{"名称":"玉髓朱果","数量":2}]},"建造":5200,"工期":50,"维护":105},{"级":4,"月产出":{"币值":1400,"物资":[{"名称":"百年猴儿灵酒","数量":2}]},"建造":10800,"工期":75,"维护":215},{"级":5,"月产出":{"币值":2800,"物资":[{"名称":"千年灵木芯","数量":1}]},"建造":22000,"工期":110,"维护":420}]},"天材地宝灵谷":{"类别":"田庄","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"异香远飘极易招引邻近领地强大魂兽越界争食，或人类采药人冒险潜入。","等级":[{"级":1,"月产出":{"币值":210,"物资":[{"名称":"百年赤阳果","数量":2}]},"建造":1600,"工期":20,"维护":30},{"级":2,"月产出":{"币值":460,"物资":[{"名称":"百年赤阳果","数量":4}]},"建造":3600,"工期":35,"维护":65},{"级":3,"月产出":{"币值":980,"物资":[{"名称":"千年紫芝","数量":1}]},"建造":7800,"工期":60,"维护":145},{"级":4,"月产出":{"币值":2050,"物资":[{"名称":"千年龙血果","数量":1}]},"建造":16500,"工期":90,"维护":300},{"级":5,"月产出":{"币值":4100,"物资":[{"名称":"五千年地灵宝参","数量":1}]},"建造":34000,"工期":130,"维护":620}]},"珍馐药膳楼":{"类别":"酒楼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"醉酒高阶魂师在楼内斗殴拆楼，或纨绔权贵吃霸王餐借题生事。","等级":[{"级":1,"月产出":{"币值":190,"物资":[{"名称":"气血药膳匣","数量":2}]},"建造":1500,"工期":15,"维护":30},{"级":2,"月产出":{"币值":410,"物资":[{"名称":"气血药膳匣","数量":4}]},"建造":3300,"工期":30,"维护":65},{"级":3,"月产出":{"币值":860,"物资":[{"名称":"百年兽髓羹","数量":2}]},"建造":7200,"工期":50,"维护":140},{"级":4,"月产出":{"币值":1780,"物资":[{"名称":"千年珍馐宴席券","数量":1}]},"建造":15000,"工期":80,"维护":290},{"级":5,"月产出":{"币值":3500,"物资":[{"名称":"千年珍馐宴席券","数量":2}]},"建造":31000,"工期":115,"维护":580}]},"魂师茗茶馆":{"类别":"酒楼","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":4,"前置":null,"风险":"三教九流混杂易成悬赏通缉犯藏身地，牵连茶馆遭城防军盘查停业。","等级":[{"级":1,"月产出":{"币值":120,"物资":[{"名称":"清心雾茶","数量":2}]},"建造":850,"工期":12,"维护":18},{"级":2,"月产出":{"币值":260,"物资":[{"名称":"清心雾茶","数量":4}]},"建造":1900,"工期":25,"维护":40},{"级":3,"月产出":{"币值":540,"物资":[{"名称":"百年醒神茶饼","数量":1}]},"建造":4100,"工期":45,"维护":85},{"级":4,"月产出":{"币值":1100,"物资":[{"名称":"百年醒神茶饼","数量":2}]},"建造":8600,"工期":70,"维护":175}]},"远洋海贸船队":{"类别":"航运","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","斗3"],"最高等级":5,"前置":{"位阶":"地方豪强"},"风险":"远洋飓风与万年海魂兽群（如邪魔虎鲸）袭船覆没，或遭海盗船队劫掠。","等级":[{"级":1,"月产出":{"币值":480,"物资":[{"名称":"瀚海珍珠","数量":2}]},"建造":4200,"工期":35,"维护":95},{"级":2,"月产出":{"币值":1050,"物资":[{"名称":"深海珊瑚玉","数量":2}]},"建造":9200,"工期":60,"维护":210},{"级":3,"月产出":{"币值":2250,"物资":[{"名称":"深海沉银原石","数量":1}]},"建造":20000,"工期":90,"维护":450},{"级":4,"月产出":{"币值":4650,"物资":[{"名称":"深海沉银原石","数量":2}]},"建造":42000,"工期":130,"维护":940},{"级":5,"月产出":{"币值":9200,"物资":[{"名称":"万年海魂奇珍","数量":1}]},"建造":85000,"工期":175,"维护":1850}]},"星际远航商社":{"类别":"航运","适用":["宗门","家族","门派","学院"],"部":["斗4"],"最高等级":6,"前置":{"位阶":"一流大宗"},"风险":"途经罪恶星球周边航道易遭星际海盗舰队伏击，虫洞风暴或星际战争断航。","等级":[{"级":1,"月产出":{"币值":1150,"物资":[]},"建造":10500,"工期":45,"维护":240},{"级":2,"月产出":{"币值":2500,"物资":[{"名称":"外星生态灵果","数量":2}]},"建造":23000,"工期":80,"维护":520},{"级":3,"月产出":{"币值":5200,"物资":[{"名称":"天罗稀有矿箱","数量":1}]},"建造":48000,"工期":120,"维护":1080},{"级":4,"月产出":{"币值":10500,"物资":[{"名称":"天养晶石碎粒","数量":1}]},"建造":98000,"工期":165,"维护":2150},{"级":5,"月产出":{"币值":20500,"物资":[{"名称":"龙马魔银锭","数量":1}]},"建造":195000,"工期":220,"维护":4200},{"级":6,"月产出":{"币值":38000,"物资":[{"名称":"高阶天养晶石","数量":1}]},"建造":360000,"工期":285,"维护":7800}]},"深海巡猎领海":{"类别":"航运","适用":["兽族"],"部":["斗1","斗2","斗3","斗4"],"最高等级":5,"前置":null,"风险":"与邪魔虎鲸或深海魔鲸等霸主领海摩擦血战，或遭人类远洋舰队声呐围猎。","等级":[{"级":1,"月产出":{"币值":250,"物资":[{"名称":"深海灵贝珠","数量":2}]},"建造":1900,"工期":20,"维护":40},{"级":2,"月产出":{"币值":550,"物资":[{"名称":"深海灵贝珠","数量":4}]},"建造":4200,"工期":40,"维护":85},{"级":3,"月产出":{"币值":1180,"物资":[{"名称":"海底沉银块","数量":1}]},"建造":9200,"工期":65,"维护":180},{"级":4,"月产出":{"币值":2450,"物资":[{"名称":"千年海魂晶","数量":1}]},"建造":19500,"工期":100,"维护":380},{"级":5,"月产出":{"币值":4900,"物资":[{"名称":"万年深海奇珍","数量":1}]},"建造":40000,"工期":140,"维护":760}]},"九宝商盟钱庄":{"类别":"其他","适用":["宗门","家族","门派","学院"],"部":["斗1","斗2","神界","英雄"],"最高等级":5,"前置":{"位阶":"一方名门"},"风险":"帝国更迭或大战爆发引发储户恐慌挤兑，或分号掌柜监守自盗卷款潜逃。","等级":[{"级":1,"月产出":{"币值":580,"物资":[]},"建造":5200,"工期":35,"维护":110},{"级":2,"月产出":{"币值":1280,"物资":[]},"建造":11500,"工期":60,"维护":240},{"级":3,"月产出":{"币值":2700,"物资":[]},"建造":24500,"工期":90,"维护":500},{"级":4,"月产出":{"币值":5600,"物资":[{"名称":"猫眼宝石匣","数量":1}]},"建造":50000,"工期":130,"维护":1020},{"级":5,"月产出":{"币值":11200,"物资":[{"名称":"极品琉璃奇珍","数量":1}]},"建造":98000,"工期":175,"维护":2000}]},"联邦跨界商社":{"类别":"其他","适用":["宗门","家族","门派","学院"],"部":["斗3","斗4"],"最高等级":6,"前置":{"位阶":"一方名门"},"风险":"联邦议会鹰派推动反垄断调查冻结账户，或遭传灵塔财阀恶意做空狙击。","等级":[{"级":1,"月产出":{"币值":760,"物资":[]},"建造":6800,"工期":35,"维护":150},{"级":2,"月产出":{"币值":1650,"物资":[]},"建造":14800,"工期":65,"维护":320},{"级":3,"月产出":{"币值":3500,"物资":[]},"建造":31500,"工期":100,"维护":680},{"级":4,"月产出":{"币值":7200,"物资":[{"名称":"传灵升灵入场券","数量":1}]},"建造":65000,"工期":140,"维护":1380},{"级":5,"月产出":{"币值":14500,"物资":[{"名称":"高阶魂导核心专利股","数量":1}]},"建造":130000,"工期":195,"维护":2750},{"级":6,"月产出":{"币值":27000,"物资":[{"名称":"联邦战略配给额度","数量":1}]},"建造":245000,"工期":255,"维护":5100}]},"领地附庸朝贡":{"类别":"其他","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":null,"风险":"附庸兽群遭人类大规模猎魂团屠戮殆尽，或外来万年凶兽挑唆附庸反叛。","等级":[{"级":1,"月产出":{"币值":140,"物资":[{"名称":"百兽血食贡品","数量":3}]},"建造":950,"工期":15,"维护":20},{"级":2,"月产出":{"币值":310,"物资":[{"名称":"百兽血食贡品","数量":6}]},"建造":2100,"工期":30,"维护":45},{"级":3,"月产出":{"币值":660,"物资":[{"名称":"百年灵果贡匣","数量":2}]},"建造":4600,"工期":50,"维护":95},{"级":4,"月产出":{"币值":1380,"物资":[{"名称":"千年奇珍贡品","数量":1}]},"建造":9800,"工期":80,"维护":200},{"级":5,"月产出":{"币值":2800,"物资":[{"名称":"千年奇珍贡品","数量":2}]},"建造":20500,"工期":115,"维护":410}]},"古林伴生秘境":{"类别":"其他","适用":["兽族"],"部":["斗1","斗2","神界","英雄","斗3","斗4"],"最高等级":5,"前置":{"设施":"领地守护结界","等级":2},"风险":"秘境空间裂隙偶发松动外泄宝光，引来人类封号斗罗或传灵塔强行勘探。","等级":[{"级":1,"月产出":{"币值":460,"物资":[{"名称":"灵泉甘露","数量":1}]},"建造":4000,"工期":30,"维护":85},{"级":2,"月产出":{"币值":1020,"物资":[{"名称":"灵泉甘露","数量":2}]},"建造":8800,"工期":55,"维护":185},{"级":3,"月产出":{"币值":2180,"物资":[{"名称":"千年木灵晶","数量":1}]},"建造":19000,"工期":85,"维护":390},{"级":4,"月产出":{"币值":4500,"物资":[{"名称":"万年生命泉露","数量":1}]},"建造":40000,"工期":125,"维护":800},{"级":5,"月产出":{"币值":9000,"物资":[{"名称":"万年天材精粹","数量":1}]},"建造":82000,"工期":170,"维护":1600}]}},"位阶":[{"名":"草莽微末","实力分":0,"左右格局":false,"份例":{"宗主":5,"长老":3,"核心弟子":2,"弟子":1}},{"名":"末流门户","实力分":90,"左右格局":false,"份例":{"宗主":15,"长老":10,"核心弟子":5,"弟子":2}},{"名":"地方豪强","实力分":180,"左右格局":false,"份例":{"宗主":40,"长老":25,"核心弟子":12,"弟子":5}},{"名":"一方名门","实力分":320,"左右格局":false,"份例":{"宗主":100,"长老":60,"核心弟子":30,"弟子":10}},{"名":"一流大宗","实力分":480,"左右格局":false,"份例":{"宗主":250,"长老":150,"核心弟子":75,"弟子":25}},{"名":"天下名宗","实力分":680,"左右格局":false,"份例":{"宗主":600,"长老":360,"核心弟子":180,"弟子":60}},{"名":"擎天巨擘","实力分":950,"左右格局":true,"份例":{"宗主":1500,"长老":900,"核心弟子":450,"弟子":150}},{"名":"万古道统","实力分":1350,"左右格局":true,"份例":{"宗主":3600,"长老":2200,"核心弟子":1000,"弟子":300}}],"开局最高":{"斗1":"天下名宗","斗2":"天下名宗","神界":"擎天巨擘","英雄":"擎天巨擘","斗3":"擎天巨擘","斗4":"擎天巨擘"},"兴衰档":[{"名":"鼎盛延续","相位":"鼎盛","说明":"万年岁月里代有大能辈出，顺应时代革新器道与功法，山门历劫不倒，威震新纪元。","折算":{"底蕴":0.85,"公库":0.35,"设施":"保留通用及符合下一部时代的设施且等级减 1（最低 1 级），过时设施转为 1 级损毁遗址","产业":"保留符合下一部时代的产业且等级减 1（最低 1 级），过时产业自动变卖折入公库","武魂":1,"功法":0.9,"镇宗之宝":0.8,"位阶":"重算实力分后保底不低于原位阶降 1 档，受下一部开局最高位阶封顶","门人":"有长存手段者留任老祖，并按鼎盛门庭生成 6 至 8 名新一代高阶与中坚门人"}},{"名":"中兴再起","相位":"中兴","说明":"万年里曾遭时代剧变而一度沉寂，幸得近几代惊才先辈顺势改制，重振声威再起风云。","折算":{"底蕴":0.65,"公库":0.25,"设施":"保留通用及符合下一部时代的设施且等级减 2（最低 1 级，原 1–2 级保留半数），其余转为损毁遗址","产业":"保留半数符合下一部时代的产业且等级减 1（最低 1 级），其余清零","武魂":1,"功法":0.8,"镇宗之宝":0.65,"位阶":"按折算后家底重算实力分，最高不超过原位阶降 1 档","门人":"有长存手段者留任老祖，生成 4 至 6 名锐意进取的新一代骨干门人"}},{"名":"守成","相位":"守成","说明":"万年风雨中谨守先祖基业，虽未再出惊世绝艳之辈，仍平稳过渡至新时代，根基尚存。","折算":{"底蕴":0.55,"公库":0.2,"设施":"保留通用设施等级减 2（最低 1 级，最多保留 4 座正常运转），其余转为 1 级损毁遗址","产业":"保留最多 3 处符合下一部时代的产业且等级降为 1 至 2 级","武魂":1,"功法":0.75,"镇宗之宝":0.55,"位阶":"按折算后家底重算实力分，通常较原位阶降 1 至 2 档","门人":"有长存手段者留任老祖，生成 3 至 5 名稳健守成的新一代门人"}},{"名":"中落","相位":"衰落","说明":"墨守成规未能跟上时代变革，又历数场战乱损耗，昔日外围产业凋零，门庭渐趋衰微。","折算":{"底蕴":0.35,"公库":0.1,"设施":"仅保留祖祠或藏经阁等 1 至 2 座 1 级基础设施正常运转，其余最多留 2 座损毁遗址","产业":"仅保留最多 1 处 1 级基础产业，其余全部散失","武魂":1,"功法":0.55,"镇宗之宝":0.3,"位阶":"按折算后家底重算实力分，通常跌至地方豪强或末流门户","门人":"有长存手段者留任闭死关老祖，仅生成 2 至 3 名勉力支应门庭的门人"}},{"名":"隐世","相位":"守成","说明":"为避灭顶大祸或时代倾轧而主动封闭山门、退隐秘境，外在声势与营生尽散而内蕴犹存。","折算":{"底蕴":0.6,"公库":0.12,"设施":"封闭山门保留护宗、藏经或血脉类设施 2 至 3 座（等级减 2，最低 1 级），声势重置为 10","产业":"外界世俗产业全部舍弃清零（兽族仅留 1 处 1 级伴生领地产业）","武魂":1,"功法":0.85,"镇宗之宝":0.7,"位阶":"按折算后家底重算实力分，对外隐匿不显","门人":"有长存手段者留任老祖，生成 2 至 4 名潜修避世的精锐血亲门人"}},{"名":"覆灭重建","相位":"草创","说明":"万年浩劫中山门被破、典籍焚毁，唯余一脉残裔携信物隐姓埋名，于新时代白手重立。","折算":{"底蕴":0.15,"公库":0.03,"设施":"原有设施尽毁，仅留 1 座 1 级损毁遗址待日后修复，另配 1 座 1 级基础潜修设施","产业":"全部清零","武魂":0.8,"功法":0.35,"镇宗之宝":0.15,"位阶":"重算为草莽微末或末流门户，声势重置为 5","门人":"有长存手段者重伤沉眠或失联，仅余 0 至 1 名相依为命的残存同门"}}],"掷骰":{"基础权重":{"鼎盛延续":8,"中兴再起":14,"守成":26,"中落":25,"隐世":15,"覆灭重建":12},"修正":[{"条件":{"老祖":true},"加":{"鼎盛延续":15,"中兴再起":8,"守成":5,"中落":-8,"隐世":2,"覆灭重建":-8}},{"条件":{"相位":["鼎盛","中兴"]},"加":{"鼎盛延续":8,"守成":5,"中落":-5,"覆灭重建":-4}},{"条件":{"相位":["衰落","覆灭"]},"加":{"鼎盛延续":-6,"中落":8,"隐世":5,"覆灭重建":10}},{"条件":{"位阶至少":"天下名宗"},"加":{"鼎盛延续":8,"中兴再起":5,"守成":4,"覆灭重建":-5}},{"条件":{"位阶至少":"擎天巨擘"},"加":{"鼎盛延续":10,"守成":5,"中落":-5,"覆灭重建":-4}},{"条件":{"底蕴至少":1000},"加":{"鼎盛延续":6,"中兴再起":6,"隐世":4,"覆灭重建":-5}},{"条件":{"底蕴至少":3000},"加":{"鼎盛延续":8,"守成":5,"中落":-6,"覆灭重建":-4}},{"条件":{"传承武魂至少":1},"加":{"守成":5,"隐世":5,"覆灭重建":-3}},{"条件":{"下一部":"斗2"},"加":{"中落":8,"隐世":6,"鼎盛延续":-4}},{"条件":{"下一部":"斗3"},"加":{"中落":10,"隐世":8,"鼎盛延续":-5}},{"条件":{"下一部":"斗4"},"加":{"中兴再起":6,"守成":4,"覆灭重建":-3}}]},"币值":{"斗1":{"金魂币":1},"斗2":{"金魂币":1},"斗3":{"联邦币":1000,"星罗币":3000},"斗4":{"联邦币":2000,"斗罗币":200,"龙马币":100}},"源位":["始源","嫡源","王脉","真脉","支脉","余脉"],"血系":{"龙族":{"本源":"龙神","类别":"神兽","天赋":"气血磅礴、龙鳞护体与万兽臣服之势；近源者兼掌破灭体魄或诸元素创生权柄。","觉醒":{"写法":"层","层数":9,"节奏":"随修为突破、升龙淬体或吞纳龙魂本源逐层纯化龙族气血，满层凝就真龙龙核。"},"形似武魂":["蓝电霸王龙","光明圣龙","黄金圣龙","黑暗圣龙","火龙","白甲地龙"],"可融合":[["金龙王血脉","银龙王血脉"],["光明圣龙血脉","黑暗圣龙血脉"]],"适用":["人类魂师","魂兽","神祇"],"成员":{"龙神血脉":{"源位":"始源","部":["神界","斗3","斗4"],"觉醒":null,"说明":"金银合流重归九彩混沌，统御创生与破灭，万龙跪拜臣服"},"金龙王血脉":{"源位":"嫡源","部":["神界","斗3","斗4"],"觉醒":{"写法":"封印","层数":18,"节奏":"前九道随修为与灵物破封；第九道后每破一道须隔至少一外界年并历生死磨砺，每破两道凝一气血魂环。"},"说明":"承龙神强横体魄、气血与破灭神力，自带十八道神血封印"},"银龙王血脉":{"源位":"嫡源","部":["神界","斗3","斗4"],"觉醒":null,"说明":"承龙神智慧神识与全元素掌控权柄，魂兽共主血统"},"山龙王血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"龙神九子中执掌大地山川重力之王，身化大陆泽被万龙"},"火龙王血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"龙神九子之极致炽火龙主，陨落龙躯化冰火两仪眼阳泉"},"水龙王血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"龙神九子之极致寒水龙主，陨落龙躯化冰火两仪眼阴泉"},"光明龙王血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"龙神九子之神圣光明本源，曙光与光明系真龙返祖极境"},"黑暗龙王血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"龙神九子之纯粹黑暗寂灭龙主，统御暗属性龙族法则"},"空间龙王血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"龙神九子之虚空穿梭龙主，与时间龙王合掌时空权柄"},"时间龙王血脉":{"源位":"王脉","部":["斗4"],"觉醒":null,"说明":"执掌岁月流速扭曲的上位初代龙王血统"},"饕餮神牛血脉":{"源位":"王脉","部":["斗2"],"觉醒":null,"说明":"龙神九子之五饕餮真血，在血脉位格上令帝天亦须服输"},"白龙王血脉":{"源位":"王脉","部":["斗4"],"觉醒":null,"说明":"传说九大龙王之一，执掌锋锐与极速突刺的初代龙王血统"},"金眼黑龙王血脉":{"源位":"真脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"龙神亲卫长兽神帝天一脉，纯血黑暗真龙之首，次于龙神九子"},"黄金龙血脉":{"源位":"真脉","部":["斗2","斗3"],"觉醒":null,"说明":"力量之祖正统纯血真龙血统，兼具极致力量与强横气血"},"光明圣龙血脉":{"源位":"真脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"神圣光明属性上位纯血真龙，蓝电霸王龙良性返祖方向"},"黑暗圣龙血脉":{"源位":"真脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"纯粹黑暗属性上位真龙，与光明圣龙并列圣龙双极"},"深渊魔龙血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"冰海凶兽魔后本体真龙血统，兼具深渊吞噬与冰暗龙躯"},"深渊冰魔龙血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"融合极寒与深渊魔龙本源变异而生的凋零冰龙真脉"},"雷龙血脉":{"源位":"真脉","部":["神界","斗4"],"觉醒":null,"说明":"神禁之地执掌狂雷毁灭之力的远古雷系真龙遗脉"},"天龙血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"龙马星系天龙星王族经升龙柱淬炼传承的上位真龙血统"},"精灵龙血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"亲和天地自然生命元素的灵秀上位真龙血统"},"泰坦龙血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"原恩家族泰坦血统与龙脉交融异变而生的重装真龙血统"},"地狱魔龙血脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"紫姬所属亚龙之首地狱魔龙一脉，魔气森然"},"霸王龙血脉":{"源位":"支脉","部":["斗1","斗2","斗3"],"觉醒":null,"说明":"刚猛暴烈的强攻陆战亚龙血统，不屈战意炽盛"},"亚龙血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"胭脂龙、火龙、翼龙等混杂异族血统的旁支亚龙族裔"},"荆棘龙血脉":{"源位":"余脉","部":["斗4"],"觉醒":null,"说明":"身披反伤骨刺的下位地龙支系，龙血稀薄而坚韧"},"地龙血脉":{"源位":"余脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"匍匐大地、龙族血统传世最薄的远支末裔"}}},"凤凰一脉":{"本源":"凤凰之神","类别":"神兽","天赋":"浴火重塑气血、羽翼御空与极致冰火亲和；濒死之际可燃血激发涅槃生机。","觉醒":{"写法":"层","层数":9,"节奏":"每吞服至阳至寒奇珍或历生死涅槃可进一层，涤除驳杂火毒并提纯真凰羽翼。"},"形似武魂":["火凤凰","邪火凤凰","冰凤凰","天凤"],"可融合":[["雪女血脉","翡翠天鹅血脉"]],"适用":["人类魂师","魂兽","神祇"],"成员":{"凤凰真血":{"源位":"嫡源","部":["神界","英雄","斗4"],"觉醒":null,"说明":"上古神兽凤凰的先天嫡源本源，万禽朝宗"},"十首火凤凰血脉":{"源位":"王脉","部":["斗1","斗2","神界","英雄"],"觉醒":null,"说明":"融汇十首烈阳内丹蜕变的至阳皇者火凤血统"},"火凤凰血脉":{"源位":"真脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"涤尽邪火杂质的纯血七首至九首火凤凰正统"},"冰凤凰血脉":{"源位":"真脉","部":["斗1","斗4","英雄"],"觉醒":null,"说明":"极寒冰晶凝羽的纯血冰凤凰正统血统"},"天凤血脉":{"源位":"真脉","部":["斗3"],"觉醒":null,"说明":"气焰雍容炽烈的高阶天凤真血，具大范围焚天威势"},"翡翠凤凰血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"极寒冰雪与翡翠生机交融而生的生命凋零双极凤脉"},"邪火凤凰血脉":{"源位":"支脉","部":["斗1","斗2"],"觉醒":null,"说明":"血统变异驳杂的火凤支脉，爆发刚猛但受邪火反噬"},"亚凰血脉":{"源位":"余脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"仅存微薄凰鸟遗泽的飞禽远支血统"}}},"玄武一脉":{"本源":"玄武神兽","类别":"神兽","天赋":"绝对防御甲壳、玄冥水雾置换与狂暴血气反震，气血越盛甲御越坚。","觉醒":{"写法":"层","层数":9,"节奏":"于重压绝境或吞纳同源上古灵血时逐层唤醒玄武真躯，满层甲纹化金。"},"形似武魂":["玄冥龟","黄金玳瑁","海龟"],"可融合":[],"适用":["人类魂师","魂兽","神祇"],"成员":{"玄武血脉":{"源位":"王脉","部":["斗2","神界"],"觉醒":null,"说明":"复苏上古北方水土镇世神兽本源的纯正玄武王脉"},"黄金玄武血脉":{"源位":"真脉","部":["斗2"],"觉醒":null,"说明":"黄金玳瑁所携上古神圣金甲血统，重御无双"},"玄冥龟血脉":{"源位":"支脉","部":["斗2","斗3"],"觉醒":null,"说明":"玄武神兽在凡间潜藏流传的混血支系，受心绪激荡可短暂醒脉"}}},"瑞兽一脉":{"本源":"帝皇瑞兽","类别":"神兽","天赋":"命运裁决凝视、气运庇佑反噬敌手，以及光明与极致之火双极致亲和。","觉醒":{"写法":"层","层数":9,"节奏":"随精神力蜕变与气运感召逐层开启命运之眼威能。"},"形似武魂":["金猊","火焰狮"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"帝皇瑞兽血脉":{"源位":"嫡源","部":["斗2"],"觉醒":null,"说明":"星斗大森林气运本源化身，掌命运之眼与神兽记忆接引"},"三眼金猊血脉":{"源位":"王脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"兼具光明极致之火的上古瑞兽本体王脉"},"瑞兽眷属血脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"长年沐浴瑞兽祥瑞之气而沾染一缕命运灵光的伴生支裔"}}},"比蒙一脉":{"本源":"紫晶比蒙","类别":"神兽","天赋":"狂化倍增气血、无视防御的撕裂利爪与震慑百兽的凶戾霸体。","觉醒":{"写法":"层","层数":9,"节奏":"以强横气血与高阶金系灵物淬体，逐层凝实紫晶或暗金毛发战躯。"},"形似武魂":[],"可融合":[],"适用":["人类魂师","魂兽","神祇"],"成员":{"紫晶比蒙血脉":{"源位":"嫡源","部":["英雄","斗4"],"觉醒":null,"说明":"比蒙皇族至高紫晶本源，天生神兽之躯可硬撼神王锋芒"},"黄金比蒙血脉":{"源位":"王脉","部":["斗4"],"觉醒":null,"说明":"上位皇族黄金比蒙真血，暗金气血霸烈无双、专克群兽"},"比蒙巨兽血脉":{"源位":"真脉","部":["斗4","英雄"],"觉醒":null,"说明":"纯血陆战比蒙巨兽血统，力大无穷且凶悍嗜战"}}},"麒麟一脉":{"本源":"天干麒麟","类别":"神兽","天赋":"五行元素无缝流转相生、大五行神光刷落万法，至高处衍化阴阳混沌。","觉醒":{"写法":"层","层数":9,"节奏":"每补全一系阴阳五行属性本源进一层，阴阳齐聚方可窥天干真谛。"},"形似武魂":["火麒麟","水麒麟","玉麒麟"],"可融合":[],"适用":["人类魂师","魂兽","神祇"],"成员":{"天干麒麟血脉":{"源位":"王脉","部":["斗4"],"觉醒":null,"说明":"贯通阴阳十天干五行轮转的至高瑞麟王脉，触及混沌权柄"},"五行麒麟血脉":{"源位":"真脉","部":["斗3","斗4"],"觉醒":null,"说明":"统御金木水火土五行合一的纯正麒麟真血"},"麒麟支脉":{"源位":"支脉","部":["斗3","斗4"],"觉醒":null,"说明":"仅承单一或残缺元素属性的麒麟旁支血统"}}},"寻宝兽脉":{"本源":"寻宝兽","类别":"神兽","天赋":"寻龙辨宝感知天材地宝、绝顶精神幻术拟态及高维空间穿梭。","觉醒":{"写法":"层","层数":9,"节奏":"随吞纳仙灵之气与生命本源滋养，逐层恢复神界奇兽灵识神通。"},"形似武魂":[],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"寻宝兽血脉":{"源位":"王脉","部":["斗4"],"觉醒":null,"说明":"龙神伴生神兽本体血统，精擅天地寻宝与神识幻化"},"空之虫血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"天生亲和空间权柄、可撕裂虚空吞纳能量的太古奇虫真脉"}}},"天使一脉":{"本源":"天使神","类别":"神祇","天赋":"先天高魂力亲和、神圣太阳真火消融邪祟，高空环境大幅增幅。","觉醒":{"写法":"层","层数":9,"节奏":"随神圣信仰淬炼、吸收天使神装或神血洗礼逐层点亮羽翼圣辉。"},"形似武魂":["神圣天使","祈愿天使","四翼天使","炽天使"],"可融合":[],"适用":["人类魂师","神祇"],"成员":{"天使神血脉":{"源位":"始源","部":["斗1","神界"],"觉醒":null,"说明":"初代天使神本源神本体真血，后天继承天使神位者不获此脉"},"六翼天使血脉":{"源位":"王脉","部":["斗1"],"觉醒":null,"说明":"武魂殿千家世代嫡传的天使神直系后裔神血，先天二十级满魂力"},"堕落天使血脉":{"源位":"王脉","部":["斗3","英雄"],"觉醒":null,"说明":"贯通暗黑恶魔位面或异界纯正堕落天使族裔的暗翼王脉"},"神圣天使血脉":{"源位":"支脉","部":["斗2","斗3"],"觉醒":null,"说明":"六翼天使传世久远后的凡间退化支裔，仍存净化邪魂师之威"}}},"海神一脉":{"本源":"海神","类别":"神祇","天赋":"瀚海领域水系掌控、海洋环境生生不息回复及海魂兽天然敬服。","觉醒":{"写法":"层","层数":9,"节奏":"随瀚海神血苏醒或三叉戟亲和度提升逐层激发生命海洋神纹。"},"形似武魂":[],"可融合":[["海神血脉","修罗神血脉"]],"适用":["人类魂师","神祇"],"成员":{"海神本源血脉":{"源位":"始源","部":["斗1","神界"],"觉醒":null,"说明":"初代海神本源神本体真血，后天继承海神神位者不获此脉"},"海神血脉":{"源位":"王脉","部":["斗2","神界","英雄","斗3","斗4"],"觉醒":null,"说明":"海神成神后诞下的直系子女后裔所承神血，蕴黄金三叉戟守护印"},"海神支脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"海神直系后裔隔代繁衍稀释后的远支神裔血统"}}},"修罗一脉":{"本源":"修罗神","类别":"神祇","天赋":"杀气凝实化修罗血剑、破除一切领域幻妄，对恶念邪祟具绝对裁决力。","觉醒":{"写法":"层","层数":9,"节奏":"历经生死杀伐淬炼道心而不堕魔障，逐层凝练暗赤金修罗神意。"},"形似武魂":[],"可融合":[["海神血脉","修罗神血脉"]],"适用":["人类魂师","神祇"],"成员":{"修罗本源血脉":{"源位":"始源","部":["斗1","神界"],"觉醒":null,"说明":"初代修罗神天生杀伐法则凝聚的本源神本体真血"},"修罗神血脉":{"源位":"王脉","部":["神界","英雄","斗3","斗4"],"觉醒":null,"说明":"修罗神直系后代或受修罗神血赐予者所承的杀伐神裔血统"},"杀神血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"修罗神血隔代流传或杀神气血浸润后裔而成的旁支血统"}}},"创世一脉":{"本源":"创世神","类别":"神祇","天赋":"创生与寂灭双极宇宙本源亲和，仙灵之气生生不息回流。","觉醒":{"写法":"层","层数":9,"节奏":"感悟生灭创世本源并凝练先天神核，逐层唤醒初始神种烙印。"},"形似武魂":[],"可融合":[["生命女神血脉","毁灭之神血脉"]],"适用":["人类魂师","神祇"],"成员":{"创世神血脉":{"源位":"始源","部":["神界","英雄"],"觉醒":null,"说明":"创世神本体或生命与毁灭先天初始种子彻底合流的始源真血"},"生命女神血脉":{"源位":"嫡源","部":["神界"],"觉醒":null,"说明":"神界诞生之初先天孕育的生命种子神王本体真血"},"毁灭之神血脉":{"源位":"嫡源","部":["神界"],"觉醒":null,"说明":"神界诞生之初先天孕育的毁灭种子神王本体真血"},"生命亲和血脉":{"源位":"支脉","部":["神界","斗3","斗4"],"觉醒":null,"说明":"受先天生命神血赐予后繁衍流传的生机支脉"}}},"深红一脉":{"本源":"深红之母","类别":"神祇","天赋":"吞噬生灵血能反哺己身、不灭能量重聚及侵蚀同化异种权柄。","觉醒":{"写法":"层","层数":9,"节奏":"每吞纳高浓度位面能量或突破生命阶位可凝练一层深红深渊印记。"},"形似武魂":[],"可融合":[],"适用":["人类魂师","魂兽","神祇"],"成员":{"深红之母血脉":{"源位":"始源","部":["斗4"],"觉醒":null,"说明":"深红之域先天至高母体本体真血，吞噬万界冲击神王境"},"深渊圣君血脉":{"源位":"嫡源","部":["斗3"],"觉醒":null,"说明":"深红之母所孕深渊位面最高主宰真血，执掌超神器天圣裂渊戟"},"深渊帝君血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"深渊位面黑帝、灵帝、智帝等十层上位帝君皇族血统"},"深渊魔裔血脉":{"源位":"支脉","部":["斗3","斗4"],"觉醒":null,"说明":"受深渊或深红本源浸染繁衍的下位生灵与混血支系"}}},"泰坦巨猿":{"本源":"泰坦巨猿皇","类别":"魂兽族裔","天赋":"泰坦苍穹破气血压缩、大地重力领域掌控及钢筋铁骨体魄。","觉醒":{"写法":"层","层数":9,"节奏":"随体魄打磨与气血冲关逐层壮大巨猿真身，满层可化巨魔泰坦法相。"},"形似武魂":["大力猩猩","狂猿","白猿"],"可融合":[["泰坦裔血脉","自然精灵血脉"],["泰坦巨猿血脉","精灵王血脉"]],"适用":["人类魂师","魂兽"],"成员":{"巨魔泰坦血脉":{"源位":"王脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"渡劫突破凶兽至神级层次的泰坦始祖王脉与家族返祖极境"},"泰坦巨猿血脉":{"源位":"真脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"十万年森林之王正统血统及原恩家族完全觉醒的嫡传真脉"},"泰坦雪魔血脉":{"源位":"真脉","部":["斗2"],"觉醒":null,"说明":"迁居极北冰原演化的二十万年上古冰雪泰坦巨魔皇族血统"},"泰坦裔血脉":{"源位":"支脉","部":["斗3","斗4"],"觉醒":null,"说明":"人类与泰坦巨猿后裔世代通婚流传的混血支系，体魄超常"}}},"天青牛蟒":{"本源":"天青牛蟒皇","类别":"魂兽族裔","天赋":"迟缓领域锁定神魂、天青寂灭雷霆轰击与磅礴水雷灵力护体。","觉醒":{"写法":"层","层数":9,"节奏":"引九天雷霆淬体并蓄养森林水木灵气，逐层蜕鳞化角。"},"形似武魂":["碧磷蛇","曼陀罗蛇"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"天青牛蟒血脉":{"源位":"王脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"星斗森林帝皇大明一脉正统王血，修至极境跨越凶兽入神级"},"天青蟒血脉":{"源位":"真脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"承袭纯粹天青水雷血统的上位巨蟒真脉"},"青蟒裔血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"沾染一缕天青雷泽气息的蟒蛇类旁支血统"}}},"冰碧帝皇蝎":{"本源":"冰碧帝皇蝎","类别":"魂兽族裔","天赋":"极致之冰永冻寒气、冰帝之螯破甲重击与冰皇护体寒晶防御。","觉醒":{"写法":"层","层数":9,"节奏":"于极寒核心吞吐万载玄冰髓，逐层剔除杂气凝就碧绿钻晶甲。"},"形似武魂":["冰蝎","紫晶魔蝎","大地魔蝎"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"冰碧帝皇蝎血脉":{"源位":"王脉","部":["斗2","神界"],"觉醒":null,"说明":"四十万年极北冰原帝皇本体王血，天生执掌极致之冰"},"冰碧蝎血脉":{"源位":"真脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"极北核心圈纯血高阶冰碧蝎族裔，寒毒凛冽、甲壳坚逾精金"},"寒蝎支脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"极北外围混杂冰系蝎类的旁支血统"}}},"冰天雪女":{"本源":"冰天雪女","类别":"魂兽族裔","天赋":"天地冰雪权柄天然掌控、风雪无瑕灵躯及大范围极寒降雪增幅。","觉醒":{"写法":"层","层数":9,"节奏":"感悟极北万年风雪真意，逐层澄澈冰雪本源并凝练帝剑寒芒。"},"形似武魂":[],"可融合":[["雪女血脉","翡翠天鹅血脉"]],"适用":["人类魂师","魂兽"],"成员":{"冰天雪女血脉":{"源位":"王脉","部":["斗2","神界","英雄","斗4"],"觉醒":null,"说明":"七十万年极北之主雪帝本体王血，极致冰雪天地精灵本源"},"雪女血脉":{"源位":"真脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"承袭冰天雪女纯粹冰雪灵体血统的正统后裔真脉"},"极北冰灵血脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"极寒冰族或冰雪灵体世代流传稀释的混血支系"}}},"冰蚕一脉":{"本源":"天梦冰蚕","类别":"魂兽族裔","天赋":"精神力上限倍增、精神探测模拟干扰全能，以及极强隐匿敛息。","觉醒":{"写法":"层","层数":9,"节奏":"随精神之海扩容逐道点亮冰蚕金纹，每开一纹大幅拔升灵识上限。"},"形似武魂":["春蚕"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"金纹冰蚕血脉":{"源位":"王脉","部":["斗2","神界"],"觉醒":null,"说明":"天梦冰蚕蜕变十道金纹的百万年精神本源王血"},"冰蚕血脉":{"源位":"余脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"极北寻常冰蚕血统，天生位于食物链底端而擅敛息避祸"}}},"柔骨兔":{"本源":"柔骨魅兔","类别":"魂兽族裔","天赋":"柔韧无骨卸力、短距空间瞬移与瞬间绝对无敌护体。","觉醒":{"写法":"层","层数":9,"节奏":"淬炼全身筋骨柔韧度与气血瞬发力，满层金身圆融无瑕。"},"形似武魂":["柔骨兔","白兔"],"可融合":[],"适用":["人类魂师","魂兽","神祇"],"成员":{"柔骨魅兔血脉":{"源位":"真脉","部":["斗1","神界","英雄","斗4"],"觉醒":null,"说明":"十万年化形皇族正统血统，具瞬移、无敌金身与虚无免疫潜质"},"柔骨兔血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"成年千年至万年柔骨兔族血统，弹跳惊人、身法轻灵"},"凡兔余脉":{"源位":"余脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"血统稀薄的寻常兔类魂兽后裔"}}},"蓝银皇":{"本源":"蓝银皇","类别":"魂兽族裔","天赋":"蓝银领域森罗万象生命吞吐、草木万灵传讯及断肢再生恢复。","觉醒":{"写法":"层","层数":9,"节奏":"受万株蓝银朝拜或生命本源浇灌完成二次觉醒，逐层演化金纹皇藤。"},"形似武魂":["蓝银草"],"可融合":[],"适用":["人类魂师","魂兽","神祇"],"成员":{"黄金古树血脉":{"源位":"王脉","部":["斗3","斗4"],"觉醒":null,"说明":"蓝银皇融合斗罗位面生命核心晋升而成的自然母树王脉"},"蓝银皇血脉":{"源位":"真脉","部":["斗1","斗2","斗3","斗4","神界","英雄"],"觉醒":null,"说明":"植物系帝皇正统血统，叶脉流金，统御天下蓝银草"},"暗黑蓝银草血脉":{"源位":"真脉","部":["斗2"],"觉醒":null,"说明":"蓝银皇血统异变堕入吞噬属性的暗黑变异脉，掠夺草木生机"},"蓝银王血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"八万年以上修为辅佐帝皇统御一方森林的蓝银王族血统"},"蓝银灵脉":{"源位":"余脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"潜藏一缕微弱皇族生机而尚未二次觉醒的潜伏血统"}}},"深海魔鲸":{"本源":"深海魔鲸王","类别":"魂兽族裔","天赋":"深海雷霆重水掌控、鲸吞万物能量炼化体魄及准神级浩瀚气血。","觉醒":{"写法":"层","层数":9,"节奏":"于万丈海渊承受水压雷劫淬炼鲸珠内丹，满层气血化紫金。"},"形似武魂":["蓝鲸","巨鲸"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"深海魔鲸王血脉":{"源位":"王脉","部":["斗1","斗3"],"觉醒":null,"说明":"深海魔鲸王、魔皇及直系圣灵后裔蓝佛子所持海洋霸主最高王脉"},"深海魔鲸血脉":{"源位":"真脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"纯血万年深海魔鲸族裔，体魄如山、水雷狂暴"},"魔鲸裔血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"海洋鲸类魂兽混有深海魔鲸血统的旁支"}}},"魔魂大白鲨":{"本源":"魔魂大白鲨之王","类别":"魂兽族裔","天赋":"海中极速突袭、魔鲨之牙破防撕裂及禁止瞬移的封锁水阵。","觉醒":{"写法":"层","层数":9,"节奏":"随深海搏杀与海神灵光洗礼逐层凝练魔鲨领域与晶莹战躯。"},"形似武魂":["狂鲨","白鲨","锤头鲨"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"魔魂大白鲨王血脉":{"源位":"真脉","部":["斗1","斗4"],"觉醒":null,"说明":"十万年护岛魔鲨皇族血统，海中极速与控水威能卓绝"},"魔魂大白鲨血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"寻常魔魂大白鲨族群血统，凶猛矫健、善于群战"}}},"邪魔虎鲸":{"本源":"邪魔虎鲸王","类别":"魂兽族裔","天赋":"邪魔破浪巨力冲撞、暗水能量腐蚀及凶煞嗜血战意。","觉醒":{"写法":"层","层数":9,"节奏":"在深海血战吞噬强敌气血中逐层强化虎鲸凶煞之躯。"},"形似武魂":["虎鲸"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"邪魔虎鲸王血脉":{"源位":"真脉","部":["斗1","斗3"],"觉醒":null,"说明":"十万年以上深海凶霸皇族血统，体魄凶横力压同阶海兽"},"邪魔虎鲸血脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"万年邪魔虎鲸族群血统，凶戾嗜杀、冲击霸道"}}},"翡翠天鹅":{"本源":"翡翠天鹅","类别":"魂兽族裔","天赋":"磅礴生命力灌注起死回生、驱散剧毒侵蚀及抚平生机凋零。","觉醒":{"写法":"层","层数":9,"节奏":"沐浴生命古树灵气并践行救死扶伤，逐层升华翡翠生命本源。"},"形似武魂":["白天鹅","黑天鹅"],"可融合":[["雪女血脉","翡翠天鹅血脉"]],"适用":["人类魂师","魂兽"],"成员":{"翡翠天鹅血脉":{"源位":"王脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"五十万年凶兽碧姬及承其本源者的纯粹治愈王脉"},"灵鹅支脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"带有治愈翡翠灵光的翡翠天鹅混血旁支血统"}}},"暗金恐爪熊":{"本源":"暗金恐爪熊王","类别":"魂兽族裔","天赋":"暗金恐爪无坚不摧撕裂空间、狂暴护体暗金毛皮与越阶搏杀凶威。","觉醒":{"写法":"层","层数":9,"节奏":"以精金矿髓与实战血火磨砺双爪，逐层延展暗金撕天爪芒。"},"形似武魂":["大力金刚熊","大地暴熊","冰熊"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"暗金恐爪熊王血脉":{"源位":"王脉","部":["斗2","斗3"],"觉醒":null,"说明":"四十七万年凶兽熊君本体王血，利爪锋芒可伤巨龙之躯"},"暗金恐爪熊血脉":{"源位":"真脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"纯血暗金恐爪熊族裔，攻防一体，同修为难逢敌手"},"恐爪熊支脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"混有一丝暗金血统的强攻熊类旁支族裔"}}},"妖眼魔树":{"本源":"万妖王","类别":"魂兽族裔","天赋":"妖眼精神震慑迟滞、万枝缠绕吸血噬魂及木系断枝重生。","觉醒":{"写法":"层","层数":9,"节奏":"吞纳高品仙草精粹与地脉木灵，逐层开启树干妖瞳与凶植本源。"},"形似武魂":[],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"万妖王血脉":{"源位":"王脉","部":["斗2"],"觉醒":null,"说明":"五十三万年植物系凶兽霸主万妖王本体王血，精神木毒双绝"},"妖眼魔树血脉":{"源位":"真脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"纯正万年妖眼魔树族裔血统，枝干坚韧、妖瞳惑神"},"绮罗郁金香血脉":{"源位":"真脉","部":["斗1","斗3"],"觉醒":null,"说明":"仙品之王渡劫晋升二十万年凶兽后的雍容花皇真脉"},"雷鸣阎狱藤血脉":{"源位":"真脉","部":["斗3","斗4"],"觉醒":null,"说明":"吞汲九天雷劫成长的狂暴植物系凶兽雷藤真脉"}}},"暗魔邪神虎":{"本源":"暗魔邪神虎","类别":"魂兽族裔","天赋":"至邪黑暗风雷空间时间多系交融、吞噬魂兽内丹进阶与返老还童生死场。","觉醒":{"写法":"层","层数":9,"节奏":"吞噬强敌气血本源淬炼邪神珠，逐层解锁风雷邪暗与时空之力。"},"形似武魂":["白虎","鬼虎","飞天神虎"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"暗魔邪神虎血脉":{"源位":"王脉","部":["斗1"],"觉醒":null,"说明":"承邪神遗泽变异的暗魔邪神虎本体王血，具返老还童邪阵"},"邪神虎支脉":{"源位":"支脉","部":["斗1","斗2","斗3","斗4"],"觉醒":null,"说明":"沾染一缕暗黑邪雷气息的虎类变异支系"}}},"三头赤魔獒":{"本源":"赤王","类别":"魂兽族裔","天赋":"三首协同无死角锁定、地狱魔火焚烧神魂与凶悍护主气魄。","觉醒":{"写法":"层","层数":9,"节奏":"吸纳地心熔岩与纯阳火毒淬炼三首妖核，逐层纯化地狱魔焰。"},"形似武魂":["火云犬"],"可融合":[],"适用":["人类魂师","魂兽"],"成员":{"三头赤魔獒血脉":{"源位":"王脉","部":["斗2"],"觉醒":null,"说明":"三十万年凶兽赤王本体王血，地狱魔火霸烈无匹"},"赤魔獒支脉":{"源位":"支脉","部":["斗2","斗3","斗4"],"觉醒":null,"说明":"混有地狱魔犬血统的火系犬獒旁支族裔"}}},"精灵一脉":{"本源":"精灵王","类别":"魂兽族裔","天赋":"自然万灵亲和、超远距灵觉锁定，以及昼夜双态灵魂恢复。","觉醒":{"写法":"层","层数":9,"节奏":"聆听自然草木脉动并凝练精神灵识，满层蜕变为精灵王体。"},"形似武魂":[],"可融合":[["泰坦裔血脉","自然精灵血脉"],["泰坦巨猿血脉","精灵王血脉"]],"适用":["人类魂师","魂兽"],"成员":{"精灵王血脉":{"源位":"王脉","部":["斗4","英雄"],"觉醒":null,"说明":"精灵一族至高皇者血统，统御森林元素、箭无虚发"},"自然精灵血脉":{"源位":"真脉","部":["斗4"],"觉醒":null,"说明":"精灵星纯正自然精灵族血统，寿元绵长、精神澄澈"}}}},"原作血脉":{"唐三":[{"部":"斗1","血脉":[{"名":"蓝银灵脉","血系":"蓝银皇","源位":"余脉","浓度":25,"觉醒层":0,"自":"斗罗历2637年04月14日"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":90,"觉醒层":6,"自":"斗罗历2647年08月17日"}]},{"部":"神界","血脉":[{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历22445年"}]},{"部":"英雄","血脉":[{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历22646年10月01日"}]},{"部":"斗4","血脉":[{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历32650年05月07日"}]}],"小舞":[{"部":"斗1","血脉":[{"名":"柔骨魅兔血脉","血系":"柔骨兔","源位":"真脉","浓度":92,"觉醒层":6,"自":"斗罗历2635年"},{"名":"柔骨魅兔血脉","血系":"柔骨兔","源位":"真脉","浓度":96,"觉醒层":9,"自":"斗罗历2655年04月10日"}]},{"部":"神界","血脉":[{"名":"柔骨魅兔血脉","血系":"柔骨兔","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历22445年"}]},{"部":"英雄","血脉":[{"名":"柔骨魅兔血脉","血系":"柔骨兔","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历22646年10月01日"}]},{"部":"斗4","血脉":[{"名":"柔骨魅兔血脉","血系":"柔骨兔","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历32650年05月07日"}]}],"阿银":[{"部":"斗1","血脉":[{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":95,"觉醒层":8,"自":"斗罗历2617年"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":35,"觉醒层":8,"自":"斗罗历2631年01月17日"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":96,"觉醒层":9,"自":"斗罗历2655年04月29日"}]}],"千道流":[{"部":"斗1","血脉":[{"名":"六翼天使血脉","血系":"天使一脉","源位":"王脉","浓度":94,"觉醒层":8,"自":"斗罗历2601年"}]}],"千寻疾":[{"部":"斗1","血脉":[{"名":"六翼天使血脉","血系":"天使一脉","源位":"王脉","浓度":86,"觉醒层":7,"自":"斗罗历2615年"}]}],"千仞雪":[{"部":"斗1","血脉":[{"名":"六翼天使血脉","血系":"天使一脉","源位":"王脉","浓度":95,"觉醒层":7,"自":"斗罗历2619年"},{"名":"六翼天使血脉","血系":"天使一脉","源位":"王脉","浓度":99,"觉醒层":9,"自":"斗罗历2655年05月28日"},{"名":"六翼天使血脉","血系":"天使一脉","源位":"王脉","浓度":55,"觉醒层":9,"自":"斗罗历2655年06月20日"}]}],"马红俊":[{"部":"斗1","血脉":[{"名":"邪火凤凰血脉","血系":"凤凰一脉","源位":"支脉","浓度":62,"觉醒层":2,"自":"斗罗历2643年08月01日"},{"名":"火凤凰血脉","血系":"凤凰一脉","源位":"真脉","浓度":82,"觉醒层":5,"自":"斗罗历2644年09月15日"},{"名":"十首火凤凰血脉","血系":"凤凰一脉","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历2652年10月22日"}]},{"部":"神界","血脉":[{"名":"十首火凤凰血脉","血系":"凤凰一脉","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历22445年"}]}],"大明":[{"部":"斗1","血脉":[{"名":"天青牛蟒血脉","血系":"天青牛蟒","源位":"王脉","浓度":95,"觉醒层":8,"自":"斗罗历前97350年"}]},{"部":"斗3","血脉":[{"名":"天青牛蟒血脉","血系":"天青牛蟒","源位":"王脉","浓度":96,"觉醒层":9,"自":"斗罗历22631年"}]},{"部":"斗4","血脉":[{"名":"天青牛蟒血脉","血系":"天青牛蟒","源位":"王脉","浓度":98,"觉醒层":9,"自":"斗罗历32631年"}]}],"二明":[{"部":"斗1","血脉":[{"名":"泰坦巨猿血脉","血系":"泰坦巨猿","源位":"真脉","浓度":94,"觉醒层":8,"自":"斗罗历前97350年"}]},{"部":"斗3","血脉":[{"名":"巨魔泰坦血脉","血系":"泰坦巨猿","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历22631年"}]},{"部":"斗4","血脉":[{"名":"巨魔泰坦血脉","血系":"泰坦巨猿","源位":"王脉","浓度":97,"觉醒层":9,"自":"斗罗历32631年"}]}],"深海魔鲸王":[{"部":"斗1","血脉":[{"名":"深海魔鲸王血脉","血系":"深海魔鲸","源位":"王脉","浓度":97,"觉醒层":9,"自":"斗罗历前997346年"}]}],"小白":[{"部":"斗1","血脉":[{"名":"魔魂大白鲨王血脉","血系":"魔魂大白鲨","源位":"真脉","浓度":92,"觉醒层":8,"自":"斗罗历2652年07月01日"}]}],"暗魔邪神虎":[{"部":"斗1","血脉":[{"名":"暗魔邪神虎血脉","血系":"暗魔邪神虎","源位":"王脉","浓度":90,"觉醒层":7,"自":"斗罗历2654年05月31日"}]}],"王冬儿":[{"部":"斗2","血脉":[{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":72,"觉醒层":3,"自":"斗罗历12631年08月20日"},{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":90,"觉醒层":8,"自":"斗罗历12638年02月05日"}]}],"王秋儿":[{"部":"斗2","血脉":[{"名":"帝皇瑞兽血脉","血系":"瑞兽一脉","源位":"嫡源","浓度":95,"觉醒层":8,"自":"斗罗历2633年"},{"名":"黄金龙血脉","血系":"龙族","源位":"真脉","浓度":90,"觉醒层":7,"自":"斗罗历12636年04月01日"}]}],"贝贝":[{"部":"斗2","血脉":[{"名":"光明圣龙血脉","血系":"龙族","源位":"真脉","浓度":26,"觉醒层":2,"自":"斗罗历12631年08月15日"},{"名":"光明圣龙血脉","血系":"龙族","源位":"真脉","浓度":88,"觉醒层":7,"自":"斗罗历12638年03月18日"}]}],"穆恩":[{"部":"斗2","血脉":[{"名":"光明圣龙血脉","血系":"龙族","源位":"真脉","浓度":94,"觉醒层":9,"自":"斗罗历12504年07月19日"}]}],"龙逍遥":[{"部":"斗2","血脉":[{"名":"黑暗圣龙血脉","血系":"龙族","源位":"真脉","浓度":94,"觉醒层":9,"自":"斗罗历12390年"}]}],"徐三石":[{"部":"斗2","血脉":[{"名":"玄冥龟血脉","血系":"玄武一脉","源位":"支脉","浓度":68,"觉醒层":3,"自":"斗罗历12631年08月20日"},{"名":"玄武血脉","血系":"玄武一脉","源位":"王脉","浓度":85,"觉醒层":7,"自":"斗罗历12637年07月24日"},{"名":"玄武血脉","血系":"玄武一脉","源位":"王脉","浓度":94,"觉醒层":9,"自":"斗罗历12638年03月18日"}]}],"唐雅":[{"部":"斗2","血脉":[{"名":"蓝银灵脉","血系":"蓝银皇","源位":"余脉","浓度":30,"觉醒层":1,"自":"斗罗历12631年08月15日"},{"名":"暗黑蓝银草血脉","血系":"蓝银皇","源位":"真脉","浓度":78,"觉醒层":6,"自":"斗罗历12632年12月01日"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":86,"觉醒层":7,"自":"斗罗历12640年07月06日"}]}],"马小桃":[{"部":"斗2","血脉":[{"名":"邪火凤凰血脉","血系":"凤凰一脉","源位":"支脉","浓度":75,"觉醒层":4,"自":"斗罗历12631年08月22日"},{"名":"火凤凰血脉","血系":"凤凰一脉","源位":"真脉","浓度":90,"觉醒层":8,"自":"斗罗历12640年06月22日"}]}],"玄老":[{"部":"斗2","血脉":[{"名":"饕餮神牛血脉","血系":"龙族","源位":"王脉","浓度":80,"觉醒层":7,"自":"斗罗历12537年"},{"名":"饕餮神牛血脉","血系":"龙族","源位":"王脉","浓度":94,"觉醒层":9,"自":"斗罗历12637年11月02日"}]}],"叶骨衣":[{"部":"斗2","血脉":[{"名":"神圣天使血脉","血系":"天使一脉","源位":"支脉","浓度":80,"觉醒层":7,"自":"斗罗历12637年"}]}],"南水水":[{"部":"斗2","血脉":[{"名":"地龙血脉","血系":"龙族","源位":"余脉","浓度":74,"觉醒层":6,"自":"斗罗历12612年"}]}],"帝天":[{"部":"斗2","血脉":[{"名":"金眼黑龙王血脉","血系":"龙族","源位":"真脉","浓度":96,"觉醒层":8,"自":"斗罗历12633年"}]},{"部":"斗3","血脉":[{"名":"金眼黑龙王血脉","血系":"龙族","源位":"真脉","浓度":97,"觉醒层":9,"自":"斗罗历22645年"}]},{"部":"斗4","血脉":[{"名":"金眼黑龙王血脉","血系":"龙族","源位":"真脉","浓度":98,"觉醒层":9,"自":"斗罗历32642年12月27日"}]}],"雪帝":[{"部":"斗2","血脉":[{"名":"冰天雪女血脉","血系":"冰天雪女","源位":"王脉","浓度":96,"觉醒层":9,"自":"斗罗历前687363年"}]},{"部":"神界","血脉":[{"名":"冰天雪女血脉","血系":"冰天雪女","源位":"王脉","浓度":96,"觉醒层":9,"自":"斗罗历12645年"}]},{"部":"英雄","血脉":[{"名":"冰天雪女血脉","血系":"冰天雪女","源位":"王脉","浓度":97,"觉醒层":9,"自":"斗罗历22646年10月01日"}]}],"冰帝":[{"部":"斗2","血脉":[{"名":"冰碧帝皇蝎血脉","血系":"冰碧帝皇蝎","源位":"王脉","浓度":94,"觉醒层":9,"自":"斗罗历前387369年"}]},{"部":"神界","血脉":[{"名":"冰碧帝皇蝎血脉","血系":"冰碧帝皇蝎","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历12645年"}]}],"天梦冰蚕":[{"部":"斗2","血脉":[{"名":"金纹冰蚕血脉","血系":"冰蚕一脉","源位":"王脉","浓度":92,"觉醒层":9,"自":"斗罗历前987370年"}]}],"碧姬":[{"部":"斗2","血脉":[{"名":"翡翠天鹅血脉","血系":"翡翠天鹅","源位":"王脉","浓度":93,"觉醒层":8,"自":"斗罗历前567364年"}]},{"部":"斗4","血脉":[{"名":"翡翠天鹅血脉","血系":"翡翠天鹅","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历32642年12月27日"}]}],"熊君":[{"部":"斗2","血脉":[{"名":"暗金恐爪熊王血脉","血系":"暗金恐爪熊","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历前457363年"}]},{"部":"斗3","血脉":[{"名":"暗金恐爪熊王血脉","血系":"暗金恐爪熊","源位":"王脉","浓度":93,"觉醒层":9,"自":"斗罗历22646年"}]}],"万妖王":[{"部":"斗2","血脉":[{"名":"万妖王血脉","血系":"妖眼魔树","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历前517363年"}]}],"赤王":[{"部":"斗2","血脉":[{"名":"三头赤魔獒血脉","血系":"三头赤魔獒","源位":"王脉","浓度":89,"觉醒层":8,"自":"斗罗历前287363年"}]}],"牛天":[{"部":"斗2","血脉":[{"名":"天青牛蟒血脉","血系":"天青牛蟒","源位":"王脉","浓度":93,"觉醒层":9,"自":"斗罗历12636年12月16日"}]}],"泰坦":[{"部":"斗2","血脉":[{"名":"巨魔泰坦血脉","血系":"泰坦巨猿","源位":"王脉","浓度":92,"觉醒层":9,"自":"斗罗历12636年12月16日"}]}],"黄金玳瑁":[{"部":"斗2","血脉":[{"名":"黄金玄武血脉","血系":"玄武一脉","源位":"真脉","浓度":88,"觉醒层":8,"自":"斗罗历前87370年"}]}],"阿泰":[{"部":"斗2","血脉":[{"名":"泰坦雪魔血脉","血系":"泰坦巨猿","源位":"真脉","浓度":90,"觉醒层":8,"自":"斗罗历前197369年"}]}],"唐舞桐":[{"部":"神界","血脉":[{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历22445年"},{"名":"修罗神血脉","血系":"修罗一脉","源位":"王脉","浓度":86,"觉醒层":7,"自":"斗罗历22625年07月17日"}]},{"部":"英雄","血脉":[{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历22646年10月01日"},{"名":"修罗神血脉","血系":"修罗一脉","源位":"王脉","浓度":88,"觉醒层":8,"自":"斗罗历22646年10月01日"}]},{"部":"斗4","血脉":[{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":93,"觉醒层":9,"自":"斗罗历32650年05月07日"},{"名":"修罗神血脉","血系":"修罗一脉","源位":"王脉","浓度":90,"觉醒层":9,"自":"斗罗历32650年05月07日"}]}],"唐舞麟":[{"部":"神界","血脉":[{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":88,"觉醒层":1,"自":"斗罗历22625年07月18日"},{"名":"生命亲和血脉","血系":"创世一脉","源位":"支脉","浓度":90,"觉醒层":3,"自":"斗罗历22625年07月18日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":18,"觉醒层":0,"自":"斗罗历22625年07月19日"}]},{"部":"斗3","血脉":[{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":18,"觉醒层":0,"自":"斗罗历22625年07月19日"},{"名":"蓝银灵脉","血系":"蓝银皇","源位":"余脉","浓度":22,"觉醒层":0,"自":"斗罗历22631年07月18日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":28,"觉醒层":1,"自":"斗罗历22634年12月12日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":35,"觉醒层":2,"自":"斗罗历22639年01月04日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":42,"觉醒层":4,"自":"斗罗历22639年07月19日"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":90,"觉醒层":7,"自":"斗罗历22640年10月20日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":68,"觉醒层":10,"自":"斗罗历22646年03月11日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":88,"觉醒层":16,"自":"斗罗历22648年08月02日"},{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历22648年08月02日"}]},{"部":"斗4","血脉":[{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":88,"觉醒层":16,"自":"斗罗历32631年07月01日"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":94,"觉醒层":9,"自":"斗罗历32631年07月01日"},{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":92,"觉醒层":9,"自":"斗罗历32631年07月01日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":95,"觉醒层":17,"自":"斗罗历32648年07月12日"},{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":100,"觉醒层":18,"自":"斗罗历32650年05月07日"}]}],"毁灭之神":[{"部":"神界","血脉":[{"名":"毁灭之神血脉","血系":"创世一脉","源位":"嫡源","浓度":100,"觉醒层":9,"自":"斗罗历22445年"},{"名":"创世神血脉","血系":"创世一脉","源位":"始源","浓度":100,"觉醒层":9,"自":"斗罗历22625年07月19日"}]}],"生命女神":[{"部":"神界","血脉":[{"名":"生命女神血脉","血系":"创世一脉","源位":"嫡源","浓度":100,"觉醒层":9,"自":"斗罗历22445年"},{"名":"创世神血脉","血系":"创世一脉","源位":"始源","浓度":100,"觉醒层":9,"自":"斗罗历22625年07月19日"}]}],"金龙王":[{"部":"神界","血脉":[{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":100,"觉醒层":18,"自":"斗罗历前5000年"}]}],"银龙王":[{"部":"神界","血脉":[{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":96,"觉醒层":8,"自":"斗罗历前5000年"}]}],"雷龙":[{"部":"神界","血脉":[{"名":"雷龙血脉","血系":"龙族","源位":"真脉","浓度":90,"觉醒层":8,"自":"斗罗历前4500年"}]}],"紫帝":[{"部":"英雄","血脉":[{"名":"紫晶比蒙血脉","血系":"比蒙一脉","源位":"嫡源","浓度":100,"觉醒层":9,"自":"斗罗历22646年10月01日"}]}],"雷翔":[{"部":"英雄","血脉":[{"名":"堕落天使血脉","血系":"天使一脉","源位":"王脉","浓度":96,"觉醒层":9,"自":"斗罗历22646年10月01日"}]}],"墨月":[{"部":"英雄","血脉":[{"名":"堕落天使血脉","血系":"天使一脉","源位":"王脉","浓度":94,"觉醒层":9,"自":"斗罗历22646年10月01日"}]}],"古月娜":[{"部":"斗3","血脉":[{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":75,"觉醒层":4,"自":"斗罗历22631年07月18日"},{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":92,"觉醒层":7,"自":"斗罗历22644年09月11日"},{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":98,"觉醒层":9,"自":"斗罗历22647年02月25日"}]},{"部":"斗4","血脉":[{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":82,"觉醒层":6,"自":"斗罗历32631年01月01日"},{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":100,"觉醒层":9,"自":"斗罗历32649年03月04日"}]}],"原恩夜辉":[{"部":"斗3","血脉":[{"名":"泰坦裔血脉","血系":"泰坦巨猿","源位":"支脉","浓度":78,"觉醒层":4,"自":"斗罗历22631年"},{"名":"堕落天使血脉","血系":"天使一脉","源位":"王脉","浓度":82,"觉醒层":5,"自":"斗罗历22631年"},{"名":"泰坦巨猿血脉","血系":"泰坦巨猿","源位":"真脉","浓度":92,"觉醒层":8,"自":"斗罗历22647年09月01日"}]}],"原恩震天":[{"部":"斗3","血脉":[{"名":"泰坦巨猿血脉","血系":"泰坦巨猿","源位":"真脉","浓度":86,"觉醒层":7,"自":"斗罗历22577年"},{"名":"巨魔泰坦血脉","血系":"泰坦巨猿","源位":"王脉","浓度":90,"觉醒层":9,"自":"斗罗历22647年09月01日"}]}],"原恩天宕":[{"部":"斗3","血脉":[{"名":"泰坦巨猿血脉","血系":"泰坦巨猿","源位":"真脉","浓度":82,"觉醒层":6,"自":"斗罗历22599年"},{"名":"泰坦巨猿血脉","血系":"泰坦巨猿","源位":"真脉","浓度":90,"觉醒层":8,"自":"斗罗历22647年09月01日"}]}],"乐正宇":[{"部":"斗3","血脉":[{"名":"神圣天使血脉","血系":"天使一脉","源位":"支脉","浓度":82,"觉醒层":7,"自":"斗罗历22639年"}]}],"蓝佛子":[{"部":"斗3","血脉":[{"名":"深海魔鲸王血脉","血系":"深海魔鲸","源位":"王脉","浓度":90,"觉醒层":7,"自":"斗罗历22647年07月18日"},{"名":"深海魔鲸王血脉","血系":"深海魔鲸","源位":"王脉","浓度":98,"觉醒层":9,"自":"斗罗历22648年05月15日"}]}],"魔皇":[{"部":"斗3","血脉":[{"名":"深海魔鲸王血脉","血系":"深海魔鲸","源位":"王脉","浓度":94,"觉醒层":8,"自":"斗罗历2655年06月20日"},{"名":"深海魔鲸王血脉","血系":"深海魔鲸","源位":"王脉","浓度":99,"觉醒层":9,"自":"斗罗历22648年05月15日"}]}],"龙跃":[{"部":"斗3","血脉":[{"名":"山龙王血脉","血系":"龙族","源位":"王脉","浓度":88,"觉醒层":7,"自":"斗罗历22631年"}]}],"龙夜月":[{"部":"斗3","血脉":[{"名":"光明圣龙血脉","血系":"龙族","源位":"真脉","浓度":90,"觉醒层":8,"自":"斗罗历22537年"},{"名":"黑暗圣龙血脉","血系":"龙族","源位":"真脉","浓度":90,"觉醒层":8,"自":"斗罗历22537年"}]}],"恩慈":[{"部":"斗3","血脉":[{"名":"光明圣龙血脉","血系":"龙族","源位":"真脉","浓度":89,"觉醒层":8,"自":"斗罗历22570年"}]}],"冷遥茱":[{"部":"斗3","血脉":[{"名":"天凤血脉","血系":"凤凰一脉","源位":"真脉","浓度":88,"觉醒层":8,"自":"斗罗历22639年"}]}],"陈新杰":[{"部":"斗3","血脉":[{"名":"海神支脉","血系":"海神一脉","源位":"支脉","浓度":84,"觉醒层":8,"自":"斗罗历22639年"}]}],"深渊圣君":[{"部":"斗3","血脉":[{"名":"深渊圣君血脉","血系":"深红一脉","源位":"嫡源","浓度":98,"觉醒层":9,"自":"斗罗历6346年"}]}],"黑帝":[{"部":"斗3","血脉":[{"名":"深渊帝君血脉","血系":"深红一脉","源位":"王脉","浓度":92,"觉醒层":8,"自":"斗罗历22646年"}]}],"绮罗郁金香":[{"部":"斗3","血脉":[{"名":"绮罗郁金香血脉","血系":"妖眼魔树","源位":"真脉","浓度":92,"觉醒层":8,"自":"斗罗历22547年"}]}],"雷鸣阎狱藤":[{"部":"斗3","血脉":[{"名":"雷鸣阎狱藤血脉","血系":"妖眼魔树","源位":"真脉","浓度":88,"觉醒层":7,"自":"斗罗历22617年"}]}],"蓝轩宇":[{"部":"斗4","血脉":[{"名":"金龙王血脉","血系":"龙族","源位":"嫡源","浓度":62,"觉醒层":2,"自":"斗罗历32631年01月01日"},{"名":"银龙王血脉","血系":"龙族","源位":"嫡源","浓度":62,"觉醒层":2,"自":"斗罗历32631年01月01日"},{"名":"龙神血脉","血系":"龙族","源位":"始源","浓度":65,"觉醒层":4,"自":"斗罗历32642年02月25日"},{"名":"龙神血脉","血系":"龙族","源位":"始源","浓度":90,"觉醒层":7,"自":"斗罗历32649年11月16日"},{"名":"龙神血脉","血系":"龙族","源位":"始源","浓度":100,"觉醒层":9,"自":"斗罗历32650年05月07日"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":86,"觉醒层":4,"自":"斗罗历32637年01月15日"},{"名":"海神血脉","血系":"海神一脉","源位":"傍脉","浓度":42,"觉醒层":1,"自":"斗罗历32637年01月15日"},{"名":"修罗神血脉","血系":"修罗一脉","源位":"傍脉","浓度":35,"觉醒层":1,"自":"斗罗历32637年01月15日"},{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":72,"觉醒层":4,"自":"斗罗历32642年02月25日"},{"名":"修罗神血脉","血系":"修罗一脉","源位":"王脉","浓度":68,"觉醒层":3,"自":"斗罗历32642年02月25日"},{"名":"蓝银皇血脉","血系":"蓝银皇","源位":"真脉","浓度":94,"觉醒层":8,"自":"斗罗历32648年08月15日"},{"名":"海神血脉","血系":"海神一脉","源位":"王脉","浓度":85,"觉醒层":7,"自":"斗罗历32648年08月15日"},{"名":"修罗神血脉","血系":"修罗一脉","源位":"王脉","浓度":82,"觉醒层":6,"自":"斗罗历32648年08月15日"}]}],"白秀秀":[{"部":"斗4","血脉":[{"名":"魔魂大白鲨王血脉","血系":"魔魂大白鲨","源位":"真脉","浓度":90,"觉醒层":6,"自":"斗罗历前67000年01月01日"},{"名":"深渊魔龙血脉","血系":"龙族","源位":"真脉","浓度":84,"觉醒层":7,"自":"斗罗历32645年11月20日"},{"名":"深渊冰魔龙血脉","血系":"龙族","源位":"真脉","浓度":96,"觉醒层":9,"自":"斗罗历32649年12月02日"}]}],"蓝梦琴":[{"部":"斗4","血脉":[{"名":"雪女血脉","血系":"冰天雪女","源位":"真脉","浓度":86,"觉醒层":5,"自":"斗罗历32629年"},{"名":"翡翠天鹅血脉","血系":"翡翠天鹅","源位":"王脉","浓度":88,"觉醒层":6,"自":"斗罗历32642年12月28日"},{"名":"翡翠凤凰血脉","血系":"凤凰一脉","源位":"真脉","浓度":93,"觉醒层":8,"自":"斗罗历32645年11月20日"}]}],"原恩辉辉":[{"部":"斗4","血脉":[{"名":"自然精灵血脉","血系":"精灵一脉","源位":"真脉","浓度":84,"觉醒层":4,"自":"斗罗历32630年"},{"名":"泰坦裔血脉","血系":"泰坦巨猿","源位":"支脉","浓度":62,"觉醒层":3,"自":"斗罗历32630年"},{"名":"精灵王血脉","血系":"精灵一脉","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历32642年02月25日"}]}],"刘锋":[{"部":"斗4","血脉":[{"名":"白龙王血脉","血系":"龙族","源位":"王脉","浓度":18,"觉醒层":3,"自":"斗罗历32642年02月25日"},{"名":"白龙王血脉","血系":"龙族","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历32650年01月05日"}]}],"钱磊":[{"部":"斗4","血脉":[{"名":"黄金比蒙血脉","血系":"比蒙一脉","源位":"王脉","浓度":78,"觉醒层":5,"自":"斗罗历32642年02月26日"},{"名":"黄金比蒙血脉","血系":"比蒙一脉","源位":"王脉","浓度":96,"觉醒层":9,"自":"斗罗历32650年01月11日"}]}],"唐雨格":[{"部":"斗4","血脉":[{"名":"五行麒麟血脉","血系":"麒麟一脉","源位":"真脉","浓度":86,"觉醒层":6,"自":"斗罗历32626年"},{"名":"天干麒麟血脉","血系":"麒麟一脉","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历32645年12月11日"}]}],"龙神":[{"部":"斗4","血脉":[{"名":"龙神血脉","血系":"龙族","源位":"始源","浓度":100,"觉醒层":9,"自":"斗罗历前30100000年"}]}],"深红之母":[{"部":"斗4","血脉":[{"名":"深红之母血脉","血系":"深红一脉","源位":"始源","浓度":100,"觉醒层":9,"自":"斗罗历32649年07月01日"}]}],"江炜强":[{"部":"斗4","血脉":[{"名":"火龙王血脉","血系":"龙族","源位":"王脉","浓度":95,"觉醒层":9,"自":"斗罗历32648年09月01日"}]}],"嘉琳":[{"部":"斗4","血脉":[{"名":"火龙王血脉","血系":"龙族","源位":"王脉","浓度":93,"觉醒层":8,"自":"斗罗历32649年12月01日"}]}],"钟志昌":[{"部":"斗4","血脉":[{"名":"光明龙王血脉","血系":"龙族","源位":"王脉","浓度":94,"觉醒层":9,"自":"斗罗历32649年02月20日"}]}],"皇元朗":[{"部":"斗4","血脉":[{"名":"天龙血脉","血系":"龙族","源位":"真脉","浓度":88,"觉醒层":7,"自":"斗罗历32648年09月01日"}]}],"罗镧":[{"部":"斗4","血脉":[{"名":"天龙血脉","血系":"龙族","源位":"真脉","浓度":92,"觉醒层":8,"自":"斗罗历32648年10月01日"}]}],"魔后":[{"部":"斗4","血脉":[{"名":"深渊魔龙血脉","血系":"龙族","源位":"真脉","浓度":92,"觉醒层":8,"自":"斗罗历32642年12月27日"}]}],"蓝冰":[{"部":"斗4","血脉":[{"名":"极北冰灵血脉","血系":"冰天雪女","源位":"支脉","浓度":80,"觉醒层":6,"自":"斗罗历32629年"}]}],"云蓼":[{"部":"斗4","血脉":[{"名":"自然精灵血脉","血系":"精灵一脉","源位":"真脉","浓度":90,"觉醒层":7,"自":"斗罗历32629年"}]}],"原恩光军":[{"部":"斗4","血脉":[{"名":"泰坦龙血脉","血系":"龙族","源位":"真脉","浓度":91,"觉醒层":8,"自":"斗罗历32649年03月04日"}]}],"原恩风雨":[{"部":"斗4","血脉":[{"名":"泰坦巨猿血脉","血系":"泰坦巨猿","源位":"真脉","浓度":85,"觉醒层":7,"自":"斗罗历32625年"}]}],"金妮":[{"部":"斗4","血脉":[{"名":"三眼金猊血脉","血系":"瑞兽一脉","源位":"王脉","浓度":92,"觉醒层":7,"自":"斗罗历32642年12月27日"}]}],"荆棘龙":[{"部":"斗4","血脉":[{"名":"荆棘龙血脉","血系":"龙族","源位":"余脉","浓度":75,"觉醒层":5,"自":"斗罗历32642年12月27日"}]}],"寻宝兽":[{"部":"斗4","血脉":[{"名":"寻宝兽血脉","血系":"寻宝兽脉","源位":"王脉","浓度":94,"觉醒层":9,"自":"斗罗历前95000年"}]}],"唐空空":[{"部":"斗4","血脉":[{"名":"空之虫血脉","血系":"寻宝兽脉","源位":"真脉","浓度":95,"觉醒层":9,"自":"斗罗历前10000年"}]}]},"遗传":{"武魂":{"同武魂":[{"结果":"随父","概率":0.47},{"结果":"随母","概率":0.47},{"结果":"变异","概率":0.04},{"结果":"废武魂","概率":0.02}],"异武魂":[{"结果":"随父","概率":0.42},{"结果":"随母","概率":0.42},{"结果":"双生","概率":0.03},{"结果":"变异","概率":0.08},{"结果":"废武魂","概率":0.04},{"结果":"无武魂","概率":0.01}],"一方废或无":[{"结果":"随父","概率":0.32},{"结果":"随母","概率":0.32},{"结果":"变异","概率":0.1},{"结果":"废武魂","概率":0.18},{"结果":"无武魂","概率":0.08}],"一方双生":[{"结果":"随父","概率":0.38},{"结果":"随母","概率":0.38},{"结果":"双生","概率":0.1},{"结果":"变异","概率":0.1},{"结果":"废武魂","概率":0.03},{"结果":"无武魂","概率":0.01}],"一方神赐":[{"结果":"随父","概率":0.45},{"结果":"随母","概率":0.45},{"结果":"双生","概率":0.04},{"结果":"变异","概率":0.05},{"结果":"废武魂","概率":0.01}]},"万年稀释":{"每千年系数":0.88,"修正":[{"条件":"宗门有血脉类设施","系数":0.96},{"条件":"兴衰档为鼎盛延续","系数":0.95},{"条件":"兴衰档为守成或中兴","系数":0.92},{"条件":"同血系老祖坐镇","系数":0.97}]}},"神赐武魂":["六翼天使","海神"],"进化神级":[{"武魂":"时空之龙","自":["光龙匕","影龙匕"]}],"原作位阶":{"昊天宗":"天下名宗","七宝琉璃宗":"天下名宗","蓝电霸王龙家族":"天下名宗","唐门":"一方名门","力之一族":"一方名门","御之一族":"一方名门","敏之一族":"地方豪强","破之一族":"一方名门","象甲宗":"一流大宗","武魂殿千家":"天下名宗","海神岛":"天下名宗","本体宗":"天下名宗","昊天堡":"天下名宗","九宝琉璃宗":"天下名宗","白虎公爵府":"一流大宗","地龙门":"一方名门","夕水盟":"一流大宗","圣灵教":"天下名宗","冰火魔厨门":"天下名宗","东龙八宗":"擎天巨擘","千古家族":"擎天巨擘","原恩家族":"天下名宗","星罗戴家":"天下名宗","冰族":"一方名门","天龙族":"擎天巨擘","天马族":"擎天巨擘"}};
 
 /* 宗门与血脉 · 规则（斗罗ZOD、开局、宗门脚本、测试共用；纯函数，不碰页面）
  * 依赖（同一作用域）：共用/规则.js；SBC（共用/宗门血脉数据.js，build.py 从 宗门血脉成就/gemini交付/ 生成）。
@@ -2078,7 +1985,7 @@ const SBC = {"设施":{"冥想聚灵室":{"类别":"修炼","适用":["宗门","
 // ───────── 常量 ─────────
 const SECT_LIMIT = Object.freeze({
   设施: 24, 产业: 16, 工程: 6, 门人: 40, 祖谱: 30, 编年: 30, 宗门令: 10, 待办: 6, 远待办: 2, 留结算: 4,
-  传承武魂: 6, 功法: 12, 镇宗之宝: 8, 祖训: 8, 物资: 30, 血脉: 3, 换代: 10, 结算月: 1200, 提醒: 12,
+  传承武魂: 6, 功法: 12, 镇宗之宝: 8, 祖训: 8, 物资: 30, 血脉: 5, 换代: 10, 结算月: 1200, 提醒: 12,
 });
 const SECT_FORMS = Object.freeze(['宗门', '家族', '门派', '学院', '兽族']);
 const SECT_ORIGINS = Object.freeze(['白手起家', '继承家族', '原作宗门', '正文立宗']);
@@ -2095,8 +2002,14 @@ const BLOOD_ORIGINS = Object.freeze(['先天', '返祖', '变异', '融合', '�
 // §9 实力分
 const HEIR_SOUL_PTS = Object.freeze({ 废: 0, 普通: 5, 优秀: 10, 顶级: 20, 神级: 60, 超神级: 120 });
 const BLOOD_TIER_PTS = Object.freeze({ 凡血: 5, 灵血: 10, 真灵: 20, 帝皇: 40, 至尊: 60, 太初: 120 });
-// §5 用户点名的例外：形态仍是血脉，按武魂名认，最高到这一档
-const GOD_SOUL_EXCEPT = Object.freeze({ 金龙王血脉: '神级', 银龙王血脉: '神级', 龙神血脉: '超神级' });
+// §5 用户点名的超神级本源例外（形态为血脉的三脉 + 蓝轩宇承双龙王本源觉醒的金银纹蓝银草）
+const GOD_SOUL_EXCEPT = Object.freeze({
+  金龙王血脉: '超神级',
+  银龙王血脉: '超神级',
+  龙神血脉: '超神级',
+  金纹蓝银草: '超神级',
+  银纹蓝银草: '超神级',
+});
 const QUALITY_ORDER = Object.freeze(['废', '普通', '优秀', '顶级', '神级', '超神级']);
 // 修复工程：本卡规则，按目标等级的建造费与工期各取四成
 const REPAIR_RATE = 0.4;
@@ -2212,7 +2125,13 @@ function walletAddValue(wallet, part, value) {
 // ───────── 血脉（§2）─────────
 function bloodLine(name) {
   if (!name) return null;
-  for (const [sn, sys] of Object.entries(SBC.血系)) if (sys.成员 && sys.成员[name]) return { 系名: sn, 系: sys, 员: sys.成员[name] };
+  const alt = String(name).endsWith('血脉') ? String(name) : `${name}血脉`;
+  for (const [sn, sys] of Object.entries(SBC.血系)) {
+    if (sys.成员 && (sys.成员[name] || sys.成员[alt])) {
+      const std = sys.成员[name] ? name : alt;
+      return { 系名: sn, 系: sys, 员: sys.成员[std], 标准名: std };
+    }
+  }
   return null;
 }
 const bloodSys = (name) => (name && SBC.血系[name]) || null;
@@ -2228,11 +2147,28 @@ function wakeCap(name, b) {
   const w = (m && m.员.觉醒) || (sys && sys.觉醒);
   return w && isNum(w.层数) ? w.层数 : 9;
 }
+// 同源统合：同一血系内已融合出始源血脉（如龙神血脉）时，自动统合其可融合前身双脉（如金龙王血脉、银龙王血脉），绝不三脉重复叠算
+const UNIFIED_SUB_BLOODS = Object.freeze({
+  龙神血脉: ['金龙王血脉', '银龙王血脉', '金龙王', '银龙王'],
+  龙神: ['金龙王血脉', '银龙王血脉', '金龙王', '银龙王'],
+});
 function finishBloods(map, who) {
   if (!isObj(map)) return {};
+  const keys = Object.keys(map);
+  const drop = new Set();
+  for (const k of keys) {
+    const subs = UNIFIED_SUB_BLOODS[k];
+    if (!subs || !isObj(map[k])) continue;
+    for (const sub of subs) {
+      if (sub in map && sub !== k) {
+        drop.add(sub);
+        sbcNote(`${who || '人物'}已具始源「${k}」，同源统合「${sub}」（不重复叠算）`);
+      }
+    }
+  }
   const out = {};
   for (const [n, b] of Object.entries(map)) {
-    if (!isObj(b)) continue;
+    if (!isObj(b) || drop.has(n)) continue;
     if (Object.keys(out).length >= SECT_LIMIT.血脉) { sbcNote(`${who || '人物'}的血脉超过 ${SECT_LIMIT.血脉} 条：撤掉「${n}」`); continue; }
     const m = bloodLine(n);
     if (!b.血系 && m) b.血系 = m.系名;
@@ -2258,7 +2194,13 @@ const bloodEntry = (b, extra) => ({
   血系: b.血系 || '', 源位: BLOOD_SOURCES.includes(b.源位) ? b.源位 : '余脉', 浓度: isNum(b.浓度) ? b.浓度 : 0, 觉醒层: isNum(b.觉醒层) ? b.觉醒层 : 0, 觉醒上限: null, 品阶: null,
   来源: BLOOD_ORIGINS.includes(b.来源) ? b.来源 : '先天', 变自: Array.isArray(b.变自) && b.变自.length ? b.变自 : null, 天赋: b.天赋 || '', 获得日期: b.获得日期 || null, ...(extra || {}),
 });
-// §2.1 原作血脉表：按 (全名, 当前部) 取；只留 自 不晚于今天的（开局早于最早一条时取最早那条）；同血系留最晚的；最多 3 条
+// §2.1 原作血脉表：按 (全名, 当前部) 取；只留 自 不晚于今天的；可融合对偶双脉（如金龙王+银龙王）在未合一前同系并存，合一为始源（如龙神血脉）或同单支升阶（如蓝银灵脉→蓝银皇血脉）后自动替代；最多 5 条
+function isCoexistingPair(sysName, nameA, nameB) {
+  if (!sysName || nameA === nameB) return false;
+  const sys = bloodSys(sysName);
+  const pairs = (sys && Array.isArray(sys.可融合)) ? sys.可融合 : [];
+  return pairs.some((pair) => Array.isArray(pair) && pair.includes(nameA) && pair.includes(nameB));
+}
 function canonBloods(fullName, part, today) {
   const rows = SBC.原作血脉[fullName];
   if (!rows) return null;
@@ -2268,11 +2210,23 @@ function canonBloods(fullName, part, today) {
   const k = (b) => { const x = dateKey(b.自); return x == null ? -Infinity : x; };
   items.sort((a, b) => k(a) - k(b));
   let use = isNum(today) ? items.filter((b) => k(b) <= today) : items;
-  if (!use.length) use = [items[0]];
-  const bySys = new Map();
-  for (const b of use) { bySys.delete(b.血系 || b.名); bySys.set(b.血系 || b.名, b); }
+  if (!use.length) {
+    const firstDay = k(items[0]);
+    use = items.filter((b) => k(b) === firstDay);
+  }
+  const active = [];
+  for (const b of use) {
+    const sys = b.血系 || b.名;
+    for (let i = active.length - 1; i >= 0; i -= 1) {
+      const prev = active[i];
+      const prevSys = prev.血系 || prev.名;
+      if (prev.名 === b.名) { active.splice(i, 1); continue; }
+      if (prevSys === sys && !isCoexistingPair(sys, prev.名, b.名)) active.splice(i, 1);
+    }
+    active.push(b);
+  }
   const out = {};
-  for (const b of [...bySys.values()].slice(-SECT_LIMIT.血脉)) out[b.名] = bloodEntry({ ...b, 获得日期: b.自 || null });
+  for (const b of active.slice(-SECT_LIMIT.血脉)) out[b.名] = bloodEntry({ ...b, 获得日期: b.自 || null });
   return out;
 }
 // 魂兽 NPC 按种族查血脉谱：成员名去掉“血脉”后与种族相同、或种族里含着它（至少三个字）；否则种族含血系名时取该系的真脉
@@ -2415,7 +2369,7 @@ function guardGodSoul(p, who) {
     if (!w || (w.品质 !== '神级' && w.品质 !== '超神级')) continue;
     const way = (w.获得 && w.获得.方式) || '';
     if (/^开局设定/u.test(way)) continue;
-    const cap = GOD_SOUL_EXCEPT[n];
+    const cap = GOD_SOUL_EXCEPT[n] || (/^(?:金纹|银纹)蓝银(?:草|皇)$|^(?:七彩|九彩)?龙神(?:血脉)?$/u.test(n) ? '超神级' : null);
     if (cap) {
       if (QUALITY_ORDER.indexOf(w.品质) > QUALITY_ORDER.indexOf(cap)) { w.品质 = cap; sbcNote(`${who}·${n}最高${cap}，已改回${cap}。`); }
       continue;
@@ -4050,7 +4004,26 @@ function buildSchema(z) {
     血系: Cut(8), 源位: E(BLOOD_SOURCES, '余脉', ALIAS.源位), 浓度: N(0, 0, 100, true), 觉醒层: N(0, 0, 99, true), 觉醒上限: DV(), 品阶: DV(),
     来源: E(BLOOD_ORIGINS, '先天', ALIAS.血脉来源), 变自: NameList, 天赋: Cut(60), 获得日期: SN(),
   });
-  const Bloods = R(Blood, { keys: ['名称', '名', '血脉名'] });
+  // AI 或简写输入未填 源位 时，按血脉名（含省略“血脉”后缀如“金龙王”“银龙王”）从血脉谱自动回填默认源位与破封层数
+  const Bloods = pre((v) => {
+    const rec = arrToRecord(v, ['名称', '名', '血脉名']);
+    if (!isObj(rec)) return v;
+    const out = {};
+    for (const [k, raw] of Object.entries(rec)) {
+      if (!isObj(raw)) { out[k] = raw; continue; }
+      const item = { ...raw };
+      if ((item.源位 == null || item.源位 === '') && typeof bloodLine === 'function') {
+        const m = bloodLine(String(k).trim());
+        if (m && m.员 && m.员.源位) item.源位 = m.员.源位;
+      }
+      if ((item.觉醒层 == null || item.觉醒层 === '') && typeof item.封印层 === 'string') {
+        const sm = item.封印层.match(/(\d+)/u);
+        if (sm) item.觉醒层 = Number(sm[1]);
+      }
+      out[k] = item;
+    }
+    return out;
+  }, R(Blood, { keys: ['名称', '名', '血脉名'] }));
 
   // ── 宗门（顶层，没有时为 null；§1）：账由脚本算，AI 只写事件 ──
   const Facility = O({
@@ -16241,7 +16214,7 @@ function takeHeirPass() {
   return false;
 }
 
-// 发给 AI 前由斗罗楼层脚本锁定的《本轮战斗裁决单》（只能由主页面脚本挂，AI 回复文字碰不到）：取走并核销
+// 发给 AI 前由斗罗楼层脚本掷出的《本轮对抗骰检定》（仅在交战中或主动下达战术时存在）：取走并记账
 function takeBattleVerdict() {
   try {
     const W = window.parent && window.parent !== window ? window.parent : window;
@@ -16290,16 +16263,15 @@ async function watchCrossPart() {
     } catch (e) {
       console.error('[斗罗ZOD] 修行簿结算失败，等级保持 AI 写的样子', e);
     }
-    // 战斗防口胡第 3 道铁闸（ADR 0016）：按发前真随机锁定的《本轮战斗裁决单》硬回滚越界扣血、非法抹杀归档、擅自收战，并核销杀器库存与魂力代价
+    // 战斗 2d10 对抗骰轻量记账（ADR 0018）：仅记录本合骰点回执、推进回合/蓄势及核销玩家主动点选的杀器弹药；不回滚气血、不拦击杀、不拦收战
     try {
       const verdict = takeBattleVerdict();
       if (verdict && variables && variables.stat_data) {
-        const bLog = guardBattle(before && before.stat_data, variables.stat_data, verdict);
+        settleBattleDice(before && before.stat_data, variables.stat_data, verdict);
         refreshDerived(variables.stat_data);
-        if (bLog && bLog.length) console.warn('[斗罗ZOD] 战斗防口胡拦截', bLog);
       }
     } catch (e) {
-      console.error('[斗罗ZOD] 战斗把关失败，保持当前变量', e);
+      console.error('[斗罗ZOD] 战斗对抗骰记账失败，保持当前变量', e);
     }
     // 宗门与血脉：兴衰一格、单轮幅度、月结、完工、陨落、遗传建议；最后整份重写 脚本提醒
     try {
