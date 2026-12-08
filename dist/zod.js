@@ -1,4 +1,4 @@
-// 斗罗远程正文 zod.js 3.1.1
+// 斗罗远程正文 zod.js 3.2.0
 // 斗罗ZOD：由 源码/build.py 生成，勿手改。源码见 源码/共用/规则.js、源码/共用/宗门血脉.js、源码/共用/修行簿.js、源码/zod/。
 import { registerMvuSchema } from "https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource/dist/util/mvu_zod.js";
 
@@ -192,7 +192,7 @@ function prehistoryLoc(book, key) {
  * @param prev   { 幕: 上一次的指导名, 事件: {id: {状态}} }，用于同一天开始的几幕依次推进
  * @param hint   可选：当前部名或 { 当前部, 幕, 时层 }，用于识别与斗3同期的《唐门英雄传》支线
  */
-function locateAct(index, key, prev, hint) {
+function locateAct(index, key, prev, hint, opts) {
   if (!index || !isNum(key)) return { ...EMPTY_LOC };
   const explicitHero = explicitHeroTrack(index, hint) || explicitHeroTrack(index, prev);
   const useHero = explicitHero || wantsHeroTrack(index, hint) || wantsHeroTrack(index, prev);
@@ -213,19 +213,23 @@ function locateAct(index, key, prev, hint) {
   // 幕的时间跨度彼此重叠（长事件把“本幕时间”拉长）。推进规则：
   // 从上一轮所在的幕出发（没有就从“开始日 ≤ 外界日期的最后一幕”所在的同日组第一幕出发），
   // 这一幕已经整段过去，或它到期的事件都有了结果，才推进到下一幕；最远推进到开始日 ≤ 外界日期的最后一幕。
+  // 批处理中（opts.lockAct）：整轮 <JSONPatch> 尚未执行完毕前锁在当前幕，防止第 1 条补丁提前跳幕导致后续同编号事件串台写入下一幕。
   let g0 = last;
   while (g0 > 0 && acts[g0 - 1][1] === acts[last][1]) g0 -= 1;
   const pi = prev && prev.幕 ? acts.findIndex((a) => a[0] === prev.幕) : -1;
-  let cur = pi >= 0 && pi <= last ? pi : g0;
-  while (cur < last) {
-    const [, , end, evs] = acts[cur];
-    if (key > end) { cur += 1; continue; }
-    const st = cur === pi ? (prev && prev.事件) || {} : {};
-    const due = evs.filter((e) => e[1] <= key);
-    if (due.every(([no]) => st['事件' + no] && st['事件' + no].状态 && st['事件' + no].状态 !== '未发生')) cur += 1;
-    else break;
+  const lockAct = !!(opts && opts.lockAct && pi >= 0);
+  let cur = lockAct ? pi : (pi >= 0 && pi <= last ? pi : g0);
+  if (!lockAct) {
+    while (cur < last) {
+      const [, , end, evs] = acts[cur];
+      if (key > end) { cur += 1; continue; }
+      const st = cur === pi ? (prev && prev.事件) || {} : {};
+      const due = evs.filter((e) => e[1] <= key);
+      if (due.every(([no]) => st['事件' + no] && st['事件' + no].状态 && st['事件' + no].状态 !== '未发生')) cur += 1;
+      else break;
+    }
   }
-  if (cur === last) {
+  if (!lockAct && cur === last) {
     const lastEnd = Math.max(...acts.map((a) => a[2]));
     if (last === acts.length - 1 && key > lastEnd) {
       // 两部之间：用下一部的前史篇
@@ -732,6 +736,48 @@ function divineScale(lv) {
 const SOUL_QUALITY_GAIN = Object.freeze({
   废: -0.30, 普通: 0, 优秀: 0.12, 顶级: 0.30, 神级: 0.80, 超神级: 1.65,
 });
+// 双生/三生次强非血脉武魂品质阶梯（ADR 0020）：消除“顶级+超神”与“废+超神”同分断层
+const SUB_SOUL_QUALITY_BONUS = Object.freeze({
+  废: 0, 普通: 0, 优秀: 0.04, 顶级: 0.08, 神级: 0.15, 超神级: 0.22,
+});
+// 极致属性本源乘区（ADR 0020）：非战斗生活类折半、多极致强递减封顶、按最高武魂品质本源重叠折算
+const NON_COMBAT_ULT_ATTR_RE = /^(?:食|食物|炼丹|炼器|知识|厨艺|烹饪|锻造|医药|医术|农耕|种植|书画|经商|理财|鉴定|制符|生活|杂艺|工艺|织造|垂钓)$/u;
+const ULT_QUALITY_FACTOR = Object.freeze({
+  废: 1.0, 普通: 1.0, 优秀: 1.0, 顶级: 1.0, 神级: 0.60, 超神级: 0.40,
+});
+const ULT_ATTR_BASE_GAIN = 0.20;
+const ULT_ATTR_CAP_MULT = 1.65;
+
+function normalizeAttrName(raw) {
+  return String(raw || '').trim().replace(/^极致(?:之)?/u, '').trim();
+}
+
+function collectUltimateAttrs(p) {
+  const seen = new Map();
+  for (const [, w] of entriesOf(p && p.武魂)) {
+    for (const a of (w && w.属性) || []) {
+      if (!a || !a.极致 || !a.名称) continue;
+      const name = normalizeAttrName(a.名称);
+      if (!name || seen.has(name)) continue;
+      const weight = NON_COMBAT_ULT_ATTR_RE.test(name) ? 0.5 : 1.0;
+      seen.set(name, { name, weight });
+    }
+  }
+  return [...seen.values()].sort((a, b) => b.weight - a.weight);
+}
+
+function calcUltimateAttrGain(p, bestQuality, lvScale) {
+  const list = collectUltimateAttrs(p);
+  if (!list.length) return { gain: 0, names: [] };
+  let weighted = 0;
+  for (let i = 0; i < list.length; i += 1) {
+    const decay = i === 0 ? 1.0 : i === 1 ? 0.45 : 0.15;
+    weighted += list[i].weight * decay;
+  }
+  const qFactor = ULT_QUALITY_FACTOR[bestQuality] ?? 1.0;
+  const gain = Math.min(ULT_ATTR_CAP_MULT, weighted) * ULT_ATTR_BASE_GAIN * qFactor * lvScale;
+  return { gain, names: list.map((x) => x.name) };
+}
 const BLOOD_TIER_GAIN = Object.freeze({
   凡血: 0.06, 灵血: 0.14, 真灵: 0.35, 帝皇: 1.05, 至尊: 3.10, 太初: 5.20,
 });
@@ -866,30 +912,39 @@ function calcOriginMultiplier(p, baseLv, details) {
   const bloodRings = entriesOf(p && p.武魂).filter(([, w]) => w && w.形态 === '血脉');
   const lvScale = isNum(baseLv) && baseLv < 30 ? (0.35 + 0.65 * clampN(baseLv / 30, 0, 1)) : 1;
 
+  let bestQuality = null;
   if (souls.length || bloodRings.length) {
-    const cur = activeSoul(p) || (souls.length ? souls[0][1] : null);
-    let bestQuality = cur ? cur.品质 : null;
-    let bestQg = bestQuality != null ? (SOUL_QUALITY_GAIN[bestQuality] ?? 0) : 0;
-    // 形态为“血脉”的超神/神级武魂（如金龙王血脉、银龙王血脉、龙神血脉）常驻一体生效，取最高品质
-    for (const [, bw] of bloodRings) {
-      const bq = bw && bw.品质;
-      const bqg = SOUL_QUALITY_GAIN[bq] ?? 0;
-      if (bqg > bestQg) { bestQg = bqg; bestQuality = bq; }
+    // 遍历全部武魂（含非血脉多武魂与血脉形态武魂），恒取最高品质（ADR 0020）
+    let bestQg = -Infinity;
+    for (const [, sw] of [...souls, ...bloodRings]) {
+      const q = sw && sw.品质;
+      if (q == null || !(q in SOUL_QUALITY_GAIN)) continue;
+      const qg = SOUL_QUALITY_GAIN[q];
+      if (qg > bestQg) { bestQg = qg; bestQuality = q; }
     }
+    if (!Number.isFinite(bestQg)) bestQg = 0;
     if (bestQg !== 0) {
       const effQg = bestQg > 0 ? bestQg * lvScale : bestQg;
       soulSum += effQg;
       details.push(`${bestQuality}武魂 ${effQg > 0 ? '+' : ''}${Math.round(effQg * 100)}%`);
     }
     if (souls.length >= 2) {
-      const allSuper = souls.every(([, sw]) => sw && (sw.品质 === '超神级' || sw.品质 === '神级'));
-      const extra = ((souls.length >= 3 ? 0.32 : 0.20) + (allSuper ? 0.22 : 0)) * lvScale;
+      const ranked = [...souls].sort((a, b) => (SOUL_QUALITY_GAIN[b[1] && b[1].品质] ?? 0) - (SOUL_QUALITY_GAIN[a[1] && a[1].品质] ?? 0));
+      const subQuality = ranked[1] && ranked[1][1] ? ranked[1][1].品质 : null;
+      const subBonus = SUB_SOUL_QUALITY_BONUS[subQuality] ?? 0;
+      const extra = ((souls.length >= 3 ? 0.32 : 0.20) + subBonus) * lvScale;
       soulSum += extra;
       details.push(`${souls.length >= 3 ? '三生' : '双生'}武魂底蕴 +${Math.round(extra * 100)}%`);
     } else if (souls.length === 1 && bloodRings.length >= 1) {
       const extra = 0.18 * lvScale;
       soulSum += extra;
       details.push(`武魂气血双修 +${Math.round(extra * 100)}%`);
+    }
+    const ult = calcUltimateAttrGain(p, bestQuality, lvScale);
+    if (ult.gain >= 0.01) {
+      soulSum += ult.gain;
+      const label = ult.names.slice(0, 3).join('、') + (ult.names.length > 3 ? `等${ult.names.length}项` : '');
+      details.push(`极致属性（${label}） +${Math.round(ult.gain * 100)}%`);
     }
   }
   if (isNum(p && p.先天魂力) && p.先天魂力 >= 10) {
@@ -994,15 +1049,17 @@ function calcBuildMultiplier(p, part, baseLv, details) {
   let sum = 0;
   const isBeastOnly = !isNum(p && p.魂力等级) && isNum(p && p.修为年限);
   const souls = entriesOf(p && p.武魂).filter(([, sw]) => sw && sw.形态 !== '血脉');
-  const w = activeSoul(p) || (souls.length ? souls[0][1] : null);
 
-  // 2.1 魂环配置偏离（主武魂全额 + 双生/三生副武魂真实魂环按 50% 折算协同；未记魂环的环位偏离记 0 = 默认享受标准最佳配环）
-  if (w) {
-    let rg = calcSingleSoulRingGain(w.魂环);
+  // 2.1 魂环配置偏离（常态战力脱离“使用中”切换：取有环武魂中配置分最高者全额 + 其余副武魂正向魂环按 50% 协同；ADR 0020）
+  const ringedSouls = souls
+    .filter(([, sw]) => Array.isArray(sw.魂环) && sw.魂环.length > 0)
+    .map(([, sw]) => ({ sw, g: calcSingleSoulRingGain(sw.魂环), q: SOUL_QUALITY_GAIN[sw.品质] ?? 0 }))
+    .sort((a, b) => (b.g - a.g) || (b.sw.魂环.length - a.sw.魂环.length) || (b.q - a.q));
+  if (ringedSouls.length) {
+    let rg = ringedSouls[0].g;
     let subRg = 0;
-    for (const [, sw] of souls) {
-      if (sw === w || !Array.isArray(sw.魂环) || !sw.魂环.length) continue;
-      subRg += Math.max(0, calcSingleSoulRingGain(sw.魂环)) * 0.50;
+    for (let i = 1; i < ringedSouls.length; i += 1) {
+      subRg += Math.max(0, ringedSouls[i].g) * 0.50;
     }
     rg += subRg;
     if (Math.abs(rg) >= 0.03) {
@@ -1364,8 +1421,10 @@ function extractSoulAttrs(p) {
   for (const [, w] of entriesOf(p && p.武魂)) {
     for (const a of (w && w.属性) || []) {
       if (!a || !a.名称) continue;
-      normal.push(a.名称);
-      if (a.极致) ultimate.push(a.名称);
+      const name = normalizeAttrName(a.名称);
+      if (!name) continue;
+      if (!normal.includes(name)) normal.push(name);
+      if (a.极致 && !ultimate.includes(name)) ultimate.push(name);
     }
   }
   return { normal, ultimate };
@@ -1388,6 +1447,18 @@ function calcAttrMod(hero, foe) {
     const hUltB = ha.ultimate.some((x) => rB.test(x)), fHasA = fa.normal.some((x) => rA.test(x)), fUltA = fa.ultimate.some((x) => rA.test(x));
     if ((hUltA && fHasB && !fUltB) || (hUltB && fHasA && !fUltA)) { mod += 2; notes.push('极致属性克制 +2'); break; }
     if ((fUltA && ha.normal.some((x) => rB.test(x)) && !hUltB) || (fUltB && ha.normal.some((x) => rA.test(x)) && !hUltA)) { mod -= 2; notes.push('遭敌极致属性克制 -2'); break; }
+  }
+  // 基础极致压制（ADR 0020）：未命中同名/克制对时，战斗/元素/法则类极致面对无任何极致对手获 +1 / -1
+  if (mod === 0) {
+    const haCombat = ha.ultimate.filter((u) => !NON_COMBAT_ULT_ATTR_RE.test(u));
+    const faCombat = fa.ultimate.filter((u) => !NON_COMBAT_ULT_ATTR_RE.test(u));
+    if (haCombat.length && !fa.ultimate.length) {
+      mod += 1;
+      notes.push(`极致之${haCombat[0]}压制常规对手 +1`);
+    } else if (faCombat.length && !ha.ultimate.length) {
+      mod -= 1;
+      notes.push(`受敌极致之${faCombat[0]}压制 -1`);
+    }
   }
   return { mod: clampN(mod, -3, 3), notes };
 }
@@ -2774,6 +2845,8 @@ function guardBloods(prevMap, nextMap, who, skip, log) {
 function guardSect(prev, next, rand = Math.random, opts = {}) {
   if (!isObj(next)) return null;
   const heir = !!(opts && opts.heir);
+  const externalRepair = !!(opts && opts.externalRepair);
+  const relax = heir || externalRepair;
   const log = [], tips = [];
   const today = sbcFull(next.时空 && next.时空.外界日期);
   const before = sbcFull(prev && prev.时空 && prev.时空.外界日期);
@@ -2784,7 +2857,7 @@ function guardSect(prev, next, rand = Math.random, opts = {}) {
   const S = isObj(next.宗门) && next.宗门.名称 ? next.宗门 : null;
   if (S) {
     const cp = sectCoinPart(S, today);
-    if (P && !heir) {
+    if (P && !relax) {
       for (const k of ['组织形式', '来源', '原作宗门', '立宗日期']) if (P[k] != null && S[k] !== P[k]) { S[k] = P[k]; log.push(`宗门.${k} 建立后锁定，还原`); }
       if (S.兴衰 !== P.兴衰 && S.兴衰 !== '覆灭' && !(PHASE_STEP[P.兴衰] || []).includes(S.兴衰)) {
         log.push(`兴衰只能沿表走一格：${P.兴衰} → ${S.兴衰} 不成立，还原`); S.兴衰 = P.兴衰;
@@ -2875,10 +2948,12 @@ function guardSect(prev, next, rand = Math.random, opts = {}) {
     }
   }
   // 血脉
-  if (next.主角 && !heir) guardBloods(prev && prev.主角 && prev.主角.血脉, next.主角.血脉, next.主角.姓名 || '主角', skip, log);
-  for (const [n, p] of entriesOf(next.人物)) {
-    const o = prev && prev.人物 && prev.人物[n];
-    if (o) guardBloods(o.血脉, p.血脉, n, skip, log);
+  if (next.主角 && !relax) guardBloods(prev && prev.主角 && prev.主角.血脉, next.主角.血脉, next.主角.姓名 || '主角', skip, log);
+  if (!externalRepair) {
+    for (const [n, p] of entriesOf(next.人物)) {
+      const o = prev && prev.人物 && prev.人物[n];
+      if (o) guardBloods(o.血脉, p.血脉, n, skip, log);
+    }
   }
   if (next.主角) next.主角.血脉 = finishBloods(next.主角.血脉, next.主角.姓名);
   for (const [n, p] of entriesOf(next.人物)) p.血脉 = finishBloods(p.血脉, n);
@@ -3358,9 +3433,10 @@ function xlWho(next, who) {
 
 // ───────── 结算（MVU 更新结束事件） ─────────
 // 直接改 next；返回 { log, refresh }。refresh 为真时入口要整份重算派生字段（等级、魂力变了，称号、等效等级、档差、自动状态都跟着变）
-function settleTraining(prev, next) {
+function settleTraining(prev, next, opts = {}) {
   const log = [], notes = [];
   let refresh = false;
+  const externalRepair = !!(opts && opts.externalRepair);
   if (!isObj(next) || !isObj(next.主角)) return { log, refresh };
   const rows = xlTicketRows(next);
   next.课单 = [];
@@ -3420,12 +3496,12 @@ function settleTraining(prev, next) {
     const ringsUp = !!o && xlRingTotal(p) > xlRingTotal(o);
     // 1 事件改等级
     if (L0 != null && La !== L0) {
-      if (La > L0 && guard && !reason && !ringsUp) {
+      if (La > L0 && guard && !externalRepair && !reason && !ringsUp) {
         level = L0;
         resetFrom = La;
         log.push(`${who} 无事由升级 ${L0}→${La}，改回`);
       } else if (touched || reason) {
-        xlLog(book, { 日期: today, 类型: '事件', 小时: null, 点数: null, 说明: `${L0}→${La} 级：${reason || (ringsUp ? '吸收魂环' : La < L0 ? '等级下降' : '照正文')}` });
+        xlLog(book, { 日期: today, 类型: '事件', 小时: null, 点数: null, 说明: `${L0}→${La} 级：${reason || (externalRepair ? '外部修档' : ringsUp ? '吸收魂环' : La < L0 ? '等级下降' : '照正文')}` });
         touched = true;
       }
     } else if (L0 != null && ringsUp && La === L0 && L0 === xlCeiling(o) && capNow > L0) {
@@ -3749,6 +3825,9 @@ function arrToRecord(v, keyNames) {
 }
 
 /* eslint-disable no-shadow */
+// 运行期解析上下文（入口在批处理与同楼外部修档时临时切换，始终经 try/finally 复位；ADR 0019）
+const DL_PARSE_CTX = { lockAct: false, skipGodGuard: false };
+
 function buildSchema(z) {
   const pre = (fn, s) => z.preprocess(fn, s);
 
@@ -3759,6 +3838,13 @@ function buildSchema(z) {
     if (typeof v === 'string' && NULL_WORD.test(v.trim())) return null;
     return v;
   }, z.string().nullable()).catch(null);
+  const Cut = (n) => S().transform((x) => x.slice(0, n));
+  const CutN = (n) => SN().transform((x) => (x == null ? null : x.slice(0, n)));
+  const CutOpt = (n) => pre((v) => {
+    if (v == null) return undefined;
+    const s = typeof v === 'string' ? v.trim() : (typeof v === 'number' || typeof v === 'boolean') ? String(v).trim() : '';
+    return !s || NULL_WORD.test(s) ? undefined : s.slice(0, n);
+  }, z.string().optional()).catch(undefined);
   const N = (def, lo = -Infinity, hi = Infinity, round = false) => pre((v) => (v == null || v === '' ? def : parseAmount(v)), z.number())
     .transform((n) => clampN(round ? Math.round(n) : n, lo, hi)).catch(def);
   const NN = (lo = -Infinity, hi = Infinity, round = false) => pre((v) => {
@@ -3852,6 +3938,7 @@ function buildSchema(z) {
     品质: E(['废', '普通', '优秀', '顶级', '神级', '超神级'], '普通', ALIAS.品质),
     获得: O({ 方式: S('先天觉醒'), 日期: SN() }),
     系别: S(),
+    简介: CutOpt(500),
     武魂真身: E(['未拥有', '可用', '展开中'], '未拥有', ALIAS.真身),
     使用中: B(),
     进化: ON({ 自: S() }, (v) => ({ 自: String(v) })),
@@ -3976,8 +4063,6 @@ function buildSchema(z) {
   const Path = O({ 神位: Seat, 野神: B(), 神考: Trial, 神器: R(Artifact) });
 
   // ── 气运（只有主角有；设计决定 §24.3、气运金手指/变量契约.md §1）：字数上限是硬的，超出截掉 ──
-  const Cut = (n) => S().transform((x) => x.slice(0, n));
-  const CutN = (n) => SN().transform((x) => (x == null ? null : x.slice(0, n)));
   const LuckEntry = O({
     品阶: E(['彩', '金', '红', '紫', '黄', '白', '厄', '绝'], '白', ALIAS.气运品阶),
     类别: E(['命格', '体质', '血脉', '机缘', '心性'], '命格', ALIAS.词条类别),
@@ -4122,8 +4207,12 @@ function buildSchema(z) {
     联系方式: B(false),
     设定依据: E(['原文', '推定', '本卡规则'], '推定', ALIAS.设定依据),
   };
-  // 主角多一个来历：原住民不知道原作走向，穿越者知道（只有主角有，放在原作身份后面）
-  const heroShape = Object.fromEntries(Object.entries(base).flatMap(([k, v]) => (k === '原作身份' ? [[k, v], ['来历', E(['原住民', '穿越者'], '原住民', ALIAS.来历)]] : [[k, v]])));
+  // 主角多一个来历（原住民/穿越者），以及可选的细化人设精炼短字段（性格、家世、初始人际，空值省略不占 token）
+  const heroShape = Object.fromEntries(Object.entries(base).flatMap(([k, v]) => {
+    if (k === '原作身份') return [[k, v], ['来历', E(['原住民', '穿越者'], '原住民', ALIAS.来历)]];
+    if (k === '外貌') return [[k, v], ['性格', CutOpt(120)], ['家世', CutOpt(160)], ['初始人际', CutOpt(240)]];
+    return [[k, v]];
+  }));
   const Hero = O({ ...heroShape, 修行簿: Book, 气运: Luck, 创招: Craft }, PERSON_KEYS); // 修行簿留在原来的键位上（对象展开后同名键不挪位置） // 旧档没有气运：结构给空词条、结局 null，不动别的字段
   const Npc = O({ ...npcExtra, ...base }, PERSON_KEYS);
 
@@ -4210,17 +4299,20 @@ function fullDateKey(s) {
 const eventDate = (a, b) => fmtRange(a, b);
 
 // ───────── 原作指导 ─────────
-function rebuildGuide(g, loc) {
+function rebuildGuide(g, loc, opts) {
   const sameAct = g.幕 === loc.指导名 && loc.指导名 != null;
+  const keepUnstarted = !!(opts && opts.keepUnstarted);
   const old = g.事件 || {};
   const events = {};
   for (const [id, a, b, title] of loc.事件) {
     const o = sameAct || loc.来源 === '前史篇' ? old[id] : null;
+    const status = o ? o.状态 : '未发生';
+    const clearOrphan = !keepUnstarted && status === '未发生';
     events[id] = {
       日期: eventDate(a, b), 标题: title,
-      状态: o ? o.状态 : '未发生',
-      原因: o ? o.原因 : '',
-      关联蝴蝶: o ? o.关联蝴蝶 : [],
+      状态: status,
+      原因: o && !clearOrphan ? o.原因 : '',
+      关联蝴蝶: o && !clearOrphan ? o.关联蝴蝶 : [],
     };
   }
   g.幕 = loc.指导名;
@@ -4370,12 +4462,20 @@ function finishSelfSkills(p, isHero) {
   }
   p.自创魂技 = out;
 }
-function finishPerson(p, part, isHero) {
-  guardGodSoul(p, p.姓名 || (isHero ? '主角' : '人物'));
+function finishPerson(p, part, isHero, nameKey, today) {
+  if (!DL_PARSE_CTX.skipGodGuard) guardGodSoul(p, p.姓名 || (isHero ? '主角' : '人物'));
+  for (const [, w] of entriesOf(p.武魂)) {
+    if (!w) continue;
+    if (!w.简介 || !String(w.简介).trim()) delete w.简介;
+  }
+  if (isHero) {
+    for (const k of ['性格', '家世', '初始人际']) if (!p[k] || !String(p[k]).trim()) delete p[k];
+  }
   enforceRings(p);
   enforceLevel(p, part);
   finishSpirits(p);
   finishSelfSkills(p, isHero);
+  fillCanonMoves(p, nameKey || p.姓名, part, today, isHero, isHero ? SELF_CAP.主角 : SELF_CAP.NPC, selfTaken(p));
   // 极限阶位只给 99 级、未成神（没有神位、神阶）的人
   if (p.魂力等级 !== 99 || isTrueGod(p) || (p.神阶 && GOD_LEVEL[p.神阶])) p.极限阶位 = null;
   const a = p.装备.斗铠;
@@ -4468,12 +4568,12 @@ function finishRoot(r) {
   const key = fullDateKey(t.外界日期);
   const hint = { 当前部: t.当前部, 幕: g.幕, 时层: t.时层 };
   const part = key != null ? contentPart(ACT_INDEX, key, hint) : t.当前部;
-  const loc = locateAct(ACT_INDEX, key, { 幕: g.幕, 事件: g.事件 }, hint);
+  const loc = locateAct(ACT_INDEX, key, { 幕: g.幕, 事件: g.事件 }, hint, { lockAct: DL_PARSE_CTX.lockAct });
   t.当前部 = part || null;
   t.当前篇 = loc.篇;
   t.当前幕 = loc.幕;
   t.下一幕 = loc.下一幕;
-  rebuildGuide(g, loc);
+  rebuildGuide(g, loc, { keepUnstarted: DL_PARSE_CTX.lockAct });
   if (key == null) g.来源 = '无';
 
   const P = part || '斗1';
@@ -4481,9 +4581,7 @@ function finishRoot(r) {
   // 先整理血脉、气运、原作魂核魂灵与自创魂技，使 calcPersonPower 一次吃全所有加成
   hero.血脉 = finishBloods(hero.血脉, hero.姓名 || '主角');
   finishLuck(hero.气运, key);
-  finishPerson(hero, P, true);
-  fillCanonMoves(hero, hero.姓名, P, key, true, SELF_CAP.主角, selfTaken(hero));
-  hero.战力 = calcPersonPower(hero, P);
+  finishPerson(hero, P, true, hero.姓名, key);
   xlFinish(hero, true);
   if (hero.姓名 && r.人物[hero.姓名]) delete r.人物[hero.姓名]; // 扮演原作角色时本人不进 NPC 档案
 
@@ -4492,9 +4590,7 @@ function finishRoot(r) {
     if (!Object.keys(p.血脉).length) p.血脉 = canonBloods(n, P, key) || (p.出身 === '魂兽' ? speciesBloods(p.种族) : null) || {};
     p.血脉 = finishBloods(p.血脉, n);
     fillCanonCoreSpirit(p, n, P, key);
-    finishPerson(p, P, false);
-    fillCanonMoves(p, n, P, key, false, SELF_CAP.NPC, selfTaken(p));
-    p.战力 = calcPersonPower(p, P);
+    finishPerson(p, P, false, n, key);
     xlFinish(p, false);
     p.好感阶段 = affectionStage(p.好感度);
   }
@@ -4620,6 +4716,67 @@ function crossPart(prev, next) {
   next.永久改写 = Object.fromEntries(Object.values(next.永久改写).map((m, i) => ['P' + (i + 1), m]));
   if (next.战斗) next.战斗 = { ...next.战斗, 交战中: false, 回合: 0, 对手: {}, 我方: [], 蓄势: 0, 战术: null, 裁决: null, 局势: null, 地点: null, 伤害口径: null };
   return log;
+}
+
+/** 外部工具（故事神谕 / 变量管理器）统一兼容校验结构（ADR 0019）：
+ *  仅通过 registerVariableSchema 暴露给外部预检与内省；不改变斗罗ZOD 在 mag_command_parsed_for_zod 的内部命令认领隔离。 */
+function buildExternalSchema(z, mainSchema, opts) {
+  const getExt = opts && typeof opts.getExtSchemas === 'function' ? opts.getExtSchemas : () => null;
+  const isExtRepair = opts && typeof opts.isExternalRepair === 'function' ? opts.isExternalRepair : () => false;
+  const forwardIssues = (ctx, err, prefix) => {
+    const list = err && Array.isArray(err.issues) ? err.issues : [];
+    for (const iss of list) {
+      ctx.addIssue({
+        code: 'custom',
+        message: iss.message || '字段不合规',
+        path: prefix.concat(Array.isArray(iss.path) ? iss.path : []),
+      });
+    }
+  };
+  return z.any().transform((input, ctx) => {
+    const raw = isObj(input) ? input : {};
+    const prevSkip = DL_PARSE_CTX.skipGodGuard;
+    const prevLock = DL_PARSE_CTX.lockAct;
+    let mainRes = null;
+    try {
+      DL_PARSE_CTX.skipGodGuard = !!isExtRepair();
+      DL_PARSE_CTX.lockAct = false;
+      mainRes = mainSchema.safeParse(raw);
+    } finally {
+      DL_PARSE_CTX.skipGodGuard = prevSkip;
+      DL_PARSE_CTX.lockAct = prevLock;
+    }
+    if (!mainRes || !mainRes.success) {
+      forwardIssues(ctx, mainRes && mainRes.error, []);
+      return z.NEVER;
+    }
+    const out = { ...raw, ...(isObj(mainRes.data) ? mainRes.data : {}) };
+    const reg = (() => { try { return getExt(); } catch (_) { return null; } })();
+    let extFailed = false;
+    if (isObj(raw.叙事核心)) {
+      const cName = raw.叙事核心.核心;
+      const cSc = reg && isObj(reg.core) && cName ? reg.core[cName] : null;
+      if (cSc && typeof cSc.safeParse === 'function') {
+        const cr = cSc.safeParse(raw.叙事核心);
+        if (cr.success) out.叙事核心 = cr.data;
+        else { forwardIssues(ctx, cr.error, ['叙事核心']); extFailed = true; }
+      } else {
+        out.叙事核心 = raw.叙事核心;
+      }
+    }
+    if (isObj(raw.金手指)) {
+      const gName = raw.金手指.类型;
+      const gSc = reg && isObj(reg.gf) && gName ? reg.gf[gName] : null;
+      if (gSc && typeof gSc.safeParse === 'function') {
+        const gr = gSc.safeParse(raw.金手指);
+        if (gr.success) out.金手指 = gr.data;
+        else { forwardIssues(ctx, gr.error, ['金手指']); extFailed = true; }
+      } else {
+        out.金手指 = raw.金手指;
+      }
+    }
+    return extFailed ? z.NEVER : out;
+  });
 }
 
 const installDLExt = (() => {
@@ -14382,18 +14539,36 @@ function gfPickLuckReward(luckLib, stat, tier, source, today, rand = Math.random
   };
 }
 
-/** 推断奖品大类（供十连/连抽分散类别，避免一发十连全是丹药或全是兵器） */
+/** 推断奖品大类（供十连/连抽分散类别，避免一发十连全是丹药或全是兵器；凡落点为“功法”一律归入功法大类打散） */
 function gfPrizeCategory(x) {
   if (!x) return '其他';
+  if (x.落点 === '功法') return '功法';
   if (x.类别) return x.类别;
   const n = String(x.名称 || '') + ' ' + String(x.说明 || '');
   if (/记忆|心得|手札|体悟|战忆|感悟/u.test(n)) return '修行记忆';
   if (/丹|汤|丸|散|液|露|酒|面|果|草|芝|莲|参|花/u.test(n)) return '丹药灵植';
-  if (/功|诀|经|法|术|剑意|呼吸|步|瞳/u.test(n) || x.落点 === '功法') return '功法';
+  if (/功|诀|经|法|术|剑意|呼吸|步|瞳/u.test(n)) return '功法';
   if (/精血|血脉|骨|髓|魂环|兽魂/u.test(n) || x.落点 === '魂骨' || x.落点 === '魂环') return '血脉骨环';
   if (/图|方|卷|谱|阵/u.test(n)) return '秘卷图纸';
   if (/剑|刀|枪|锤|盾|甲|针|炮|镜|塔|鼎|钟|印|尺|刃/u.test(n)) return '法宝器物';
   return x.落点 || '奇物';
+}
+
+// 功法类落点基础降权（使单抽期望落点为功法的概率落在 ~4%–5%，避免十连/五十连功法堆爆）
+const GF_ART_BASE_WEIGHT = 0.40;
+
+/** 收集主角已学功法与当前待入账中的功法名（抽到重名功法时自动改抽同品阶非功法奖品） */
+function gfOwnedArtNames(stat) {
+  const out = new Set();
+  const arts = stat && stat.主角 && stat.主角.功法;
+  if (arts && typeof arts === 'object' && !Array.isArray(arts)) {
+    for (const k of Object.keys(arts)) if (k && k.trim()) out.add(k.trim());
+  }
+  const pend = (stat && stat.金手指 && Array.isArray(stat.金手指.待入账)) ? stat.金手指.待入账 : [];
+  for (const r of pend) {
+    if (r && r.状态 === '待入账' && r.落点 === '功法' && r.名称) out.add(String(r.名称).trim());
+  }
+  return out;
 }
 
 /** 从通用奖池抽一件指定品阶奖品：
@@ -14422,18 +14597,35 @@ function gfRollPoolReward({ pool, luckLib, stat, gfType, tier, source, rand = Ma
     }
   }
 
+  // 过滤主角已学会或已在待入账中的重名功法（自动改抽同品阶非功法/未学奖品）
+  const ownedArts = gfOwnedArtNames(stat);
+  if (ownedArts.size && cand.length > 1) {
+    const filtered = cand.filter((x) => !(x.落点 === '功法' && ownedArts.has(String(x.名称 || '').trim())));
+    if (filtered.length) cand = filtered;
+  }
+
   let picked = null;
   if (cand.length === 1) {
     picked = cand[0];
   } else if (cand.length > 1) {
+    if (batch && !batch.drops) batch.drops = new Map();
     const seenSet = seen && typeof seen.has === 'function' ? seen : null;
-    const hasCustomWeight = !!(seenSet && seenSet.size) || !!batch;
+    const hasArt = cand.some((x) => x.落点 === '功法');
+    const hasCustomWeight = hasArt || !!(seenSet && seenSet.size) || !!batch;
     if (!hasCustomWeight) {
       picked = cand[Math.floor(rand() * cand.length)];
     } else {
       let totalW = 0;
       const weights = cand.map((x) => {
         let w = 1;
+        if (x.落点 === '功法') {
+          w *= GF_ART_BASE_WEIGHT;
+          if (batch && batch.drops) {
+            const artCnt = batch.drops.get('功法') || 0;
+            if (artCnt >= 2) w *= 0.06;
+            else if (artCnt >= 1) w *= 0.22;
+          }
+        }
         if (batch && batch.names && batch.names.has(x.名称)) w *= 0.001;
         else if (seenSet && seenSet.has(x.名称)) w *= 0.05;
         if (batch && batch.sources) {
@@ -14459,6 +14651,11 @@ function gfRollPoolReward({ pool, luckLib, stat, gfType, tier, source, rand = Ma
           if (roll < 0) { picked = cand[i]; break; }
         }
       }
+    }
+    // 兜底：若抽中主角已学重名功法且同阶存在非功法奖品，自动改抽同品阶非功法奖品
+    if (picked && picked.落点 === '功法' && ownedArts.has(String(picked.名称 || '').trim())) {
+      const nonArts = cand.filter((x) => x.落点 !== '功法');
+      if (nonArts.length) picked = nonArts[Math.floor(rand() * nonArts.length)];
     }
   }
 
@@ -14489,9 +14686,11 @@ function gfRollPoolReward({ pool, luckLib, stat, gfType, tier, source, rand = Ma
   if (batch) {
     const src = picked.出处 || '斗罗';
     const cat = gfPrizeCategory(picked);
+    const drop = picked.落点 || '行囊';
     if (batch.names) batch.names.add(picked.名称);
     if (batch.sources) batch.sources.set(src, (batch.sources.get(src) || 0) + 1);
     if (batch.cats) batch.cats.set(cat, (batch.cats.get(cat) || 0) + 1);
+    if (batch.drops) batch.drops.set(drop, (batch.drops.get(drop) || 0) + 1);
   }
   const out = {
     名称: picked.名称,
@@ -14518,6 +14717,27 @@ function gfApplyTone(G, gfType, payload, win) {
   const 描述 = clip(payload.描述, 120);
   G.口吻 = { 名字, 称呼, 预设, 描述 };
   return { ok: true, 口吻: G.口吻 };
+}
+
+/** 从待入账中直接舍弃一项未落地的奖励（不返券、不折钱；防无用功法/物品塞爆上下文） */
+function gfDiscardPending(G, payload = {}) {
+  if (!G || !Array.isArray(G.待入账)) return { ok: false, why: '找不到待入账清单' };
+  const idx = Number.isInteger(payload.idx) ? payload.idx : -1;
+  const wantName = typeof payload.名称 === 'string' ? payload.名称.trim() : '';
+  let hit = -1;
+  if (idx >= 0 && idx < G.待入账.length) {
+    const item = G.待入账[idx];
+    if (item && item.状态 === '待入账' && (!wantName || item.名称 === wantName)) hit = idx;
+  }
+  if (hit < 0 && wantName) {
+    for (let i = G.待入账.length - 1; i >= 0; i -= 1) {
+      const item = G.待入账[i];
+      if (item && item.状态 === '待入账' && item.名称 === wantName) { hit = i; break; }
+    }
+  }
+  if (hit < 0) return { ok: false, why: '这项待入账已不在清单里' };
+  const [removed] = G.待入账.splice(hit, 1);
+  return { ok: true, 名称: removed.名称, 落点: removed.落点 || '其他' };
 }
 
 /** 清理正文消息里的变量更新/思维链/HTML标签，给后台生成做上下文尾巴 */
@@ -14812,6 +15032,27 @@ function DLGF_SHARED(GF, INFO, BRIDGE) {
       open = !open;
       renderBox();
     });
+    // 全金手指通用：待入账卡片的“舍弃/不学”委托监听（不返券不折钱，直接移出待入账）
+    if (!root.__dlLedgerBound) {
+      root.__dlLedgerBound = true;
+      root.addEventListener('click', async (e) => {
+        const dropBtn = e.target && e.target.closest ? e.target.closest('[data-drop-pending]') : null;
+        if (!dropBtn || dropBtn.disabled) return;
+        const lock = disabled(kit);
+        if (lock) { toast(root, lock); return; }
+        const rawIdx = Number(dropBtn.dataset.dropIdx);
+        const name = dropBtn.dataset.dropName || '';
+        dropBtn.disabled = true;
+        const r = await act('舍弃待入账', { idx: Number.isInteger(rawIdx) ? rawIdx : -1, 名称: name });
+        if (!r.ok) {
+          dropBtn.disabled = false;
+          toast(root, r.why || '舍弃失败');
+          return;
+        }
+        toast(root, `已舍弃「${r.名称 || name}」`);
+        if (r.stat && r.stat.金手指) swap(root, 'ledger', ledger(r.stat.金手指, 0));
+      });
+    }
   }
 
   // ── 任务 ──
@@ -14838,24 +15079,30 @@ function DLGF_SHARED(GF, INFO, BRIDGE) {
   }
 
   // ── 待入账 ──
-  function rewardCard(r, cls = '') {
+  function rewardCard(r, cls = '', opts = null) {
     const cross = r.出处 && r.出处 !== '斗罗';
     const qty = Number(r.数量) > 1 ? ` ×${Math.round(Number(r.数量))}` : '';
+    const canDrop = !!(opts && opts.canDrop && r.状态 === '待入账');
+    const dropLabel = r.落点 === '功法' ? '不学/舍弃' : '舍弃';
     return `<article class="jp-rw ${cls}"${r.品阶 ? ` data-tier="${esc(r.品阶)}"` : ''}>
       <div class="jp-rw-h">${r.品阶 ? `<span class="jp-rw-t">${esc(r.品阶)}</span>` : ''}<b>${esc(r.名称)}${esc(qty)}</b>${cross ? `<span class="jp-rw-x">${r.彩蛋 ? '彩蛋 · ' : '跨界 · '}${esc(r.出处)}</span>` : ''}</div>
       ${r.说明 ? `<p>${esc(r.说明)}</p>` : ''}
-      <div class="jp-rw-f"><span class="to">${esc(r.落点 || '其他')}</span><span>${esc(r.来源 || '')} · ${short(r.日期)}</span>${r.状态 === '待入账' ? '<span class="wait">等正文入账</span>' : ''}</div>
+      <div class="jp-rw-f"><span class="to">${esc(r.落点 || '其他')}</span><span>${esc(r.来源 || '')} · ${short(r.日期)}</span>${r.状态 === '待入账' ? '<span class="wait">等正文入账</span>' : ''}${canDrop ? `<button type="button" class="jp-rw-drop" data-drop-pending="1" data-drop-idx="${opts.rawIdx}" data-drop-name="${esc(r.名称)}" title="直接从待入账移除（不返券不折钱）">${dropLabel}</button>` : ''}</div>
     </article>`;
   }
 
   function ledger(G, freshCount = 0) {
-    // 待入账按时间追加在末尾，显示时最新排最前
-    const list = (Array.isArray(G.待入账) ? G.待入账 : []).filter((r) => r.状态 === '待入账').slice().reverse();
+    // 待入账按时间追加在末尾，显示时最新排最前；保留原数组下标供精准舍弃
+    const raw = Array.isArray(G.待入账) ? G.待入账 : [];
+    const list = [];
+    for (let i = raw.length - 1; i >= 0; i -= 1) {
+      if (raw[i] && raw[i].状态 === '待入账') list.push({ r: raw[i], rawIdx: i });
+    }
     const log = Array.isArray(G.入账记录) ? G.入账记录 : [];
     const autoList = Array.isArray(G.直入摘要) ? G.直入摘要 : [];
     return `<section class="jp-sec" data-part="ledger"><h5 class="jp-st">待入账<em>${list.length} 件待落地${autoList.length ? ` · 本层已直入 ${autoList.length} 件` : ''}</em></h5>
       ${autoList.length ? `<p class="jp-none" style="margin-bottom:8px;color:var(--ok)">已自动入袋（已在背包/钱包/气运生效，下轮正文顺带概括）：${esc(autoList.slice(-12).join('、'))}${autoList.length > 12 ? ` 等 ${autoList.length} 件` : ''}</p>` : ''}
-      ${list.length ? `<div class="jp-lg">${list.map((r, i) => rewardCard(r, i < freshCount ? 'new' : '')).join('')}</div>` : '<p class="jp-none">没有等着入账的东西。</p>'}
+      ${list.length ? `<div class="jp-lg">${list.map((it, i) => rewardCard(it.r, i < freshCount ? 'new' : '', { canDrop: true, rawIdx: it.rawIdx })).join('')}</div>` : '<p class="jp-none">没有等着入账的东西。</p>'}
       ${log.length ? `<ol class="jp-log">${log.slice(0, 8).map((x) => `<li><b>${esc(x.名称)}</b><span>→ ${esc(x.落点)}</span><time>${short(x.日期)}</time></li>`).join('')}</ol>` : ''}
     </section>`;
   }
@@ -15050,6 +15297,9 @@ ${INFO && INFO.key && !SYS_KEY[GF] && Array.isArray(INFO.色) ? `:is(.jp,.jp-dk,
 #dl-root .jp-rw-f .to{color:var(--tx)}#dl-root .jp-rw-f .to::before{content:"→ ";color:var(--c1,#888)}
 #dl-root .jp-rw-f .wait{margin-left:auto;display:inline-flex;align-items:center;gap:5px;color:var(--warn)}
 #dl-root .jp-rw-f .wait::before{content:"";width:5px;height:5px;background:var(--warn);animation:jpPulse 1.4s ease-in-out infinite}
+#dl-root .jp-rw-drop{margin-left:4px;padding:2px 8px;border:1px solid rgba(255,110,120,.42);border-radius:999px;background:rgba(255,90,95,.1);color:#ff9aa2;font:600 10.5px/1.35 var(--mono);cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+#dl-root .jp-rw-drop:hover:not([disabled]){background:rgba(255,90,95,.24);border-color:rgba(255,110,120,.78);color:#ffd6da}
+#dl-root .jp-rw-drop[disabled]{opacity:.45;cursor:not-allowed}
 #dl-root .jp-rw.new{animation:jpDrop .7s var(--snap) both}
 #dl-root .jp-log{display:grid;gap:2px;margin-top:10px;padding:0;margin-bottom:0;font-size:12px;color:var(--tx3)}
 #dl-root .jp-log li{display:flex;gap:10px;list-style:none}
@@ -15355,7 +15605,9 @@ function createDLExtHost(hostDeps) {
     const rootSchema = buildRoot(() => (liveVars && liveVars.stat_data) || null);
 
     if (useExtBus) {
-      try { sw.registerVariableSchema = undefined; } catch (_) { /* ignore */ }
+      try { sw.registerVariableSchema = undefined; } catch (_) {
+        try { Object.defineProperty(sw, 'registerVariableSchema', { value: undefined, configurable: true, writable: true }); } catch (__) { /* ignore */ }
+      }
       evOn('mag_variable_initialized', (vars) => { liveVars = vars; });
       evOn('mag_command_parsed_for_zod', (vars) => { liveVars = vars; });
       regFn(rootSchema);
@@ -16201,7 +16453,63 @@ return () => createDLExtHost({ hostZ: z, hostEventOn: typeof eventOn === "functi
 /* 斗罗变量 · ZOD 脚本入口（build.py 把 import 行、共用/规则.js、幕索引、zod/结构.js 拼在本段之前）
  * 运行环境：酒馆助手脚本（模块方式加载）。z 用酒馆助手自带的全局 zod 4，不另外引 zod。
  */
+const W = (() => { try { if (window.parent && window.parent !== window && window.parent.document) return window.parent; } catch (_) { /* 跨域退回本窗口 */ } return window; })();
+const EXT_REPAIR_KEY = 'dl-ext-repair';
 const Schema = buildSchema(z);
+
+function extRepairEnabled() {
+  try {
+    if (W && W.localStorage && W.localStorage.getItem(EXT_REPAIR_KEY) === '0') return false;
+  } catch (_) { /* ignore */ }
+  return true;
+}
+
+// 当前最新 AI 楼层指纹（用于区分“AI 本轮首次结算”与“同楼二次外部修档”，ADR 0019）
+function currentFloorSig() {
+  try {
+    const c = W.SillyTavern && typeof W.SillyTavern.getContext === 'function' ? W.SillyTavern.getContext() : null;
+    const chat = c && Array.isArray(c.chat) ? c.chat : null;
+    if (!chat || !chat.length) return null;
+    const cid = String(c.chatId || c.chat_id || '');
+    for (let i = chat.length - 1; i >= 0; i -= 1) {
+      const m = chat[i];
+      if (!m || m.is_user || m.is_system) continue;
+      const sw = m.swipe_id != null ? m.swipe_id : 0;
+      return `${cid}#${i}#${sw}`;
+    }
+  } catch (_) { /* ignore */ }
+  return null;
+}
+
+function latestFloorHasStat() {
+  try {
+    const c = W.SillyTavern && typeof W.SillyTavern.getContext === 'function' ? W.SillyTavern.getContext() : null;
+    const chat = c && Array.isArray(c.chat) ? c.chat : null;
+    if (!chat || !chat.length) return false;
+    for (let i = chat.length - 1; i >= 0; i -= 1) {
+      const m = chat[i];
+      if (!m || m.is_user || m.is_system) continue;
+      const v = typeof getVariables === 'function' ? getVariables({ type: 'message', message_id: i }) : null;
+      return !!(v && v.stat_data && typeof v.stat_data === 'object' && Object.keys(v.stat_data).length);
+    }
+  } catch (_) { /* ignore */ }
+  return false;
+}
+
+let settledFloorKey = null;
+let pendingAiTurn = false;
+let batchExtRepair = false;
+
+function syncInitialSettledFloor() {
+  pendingAiTurn = false;
+  settledFloorKey = latestFloorHasStat() ? currentFloorSig() : null;
+}
+
+function isSameFloorExternalRepair() {
+  if (!extRepairEnabled() || pendingAiTurn || !settledFloorKey) return false;
+  const sig = currentFloorSig();
+  return !!sig && sig === settledFloorKey;
+}
 
 // 换代页写入（斗罗宗门血脉脚本）：那边在 Mvu.parseMessage 之前往主页面挂一张一次性的通行票，写完就收回；
 // 这一轮宗门把关不按“AI 一轮能改多少”去比。票只能由脚本挂，AI 的回复文字碰不到它。
@@ -16229,10 +16537,20 @@ function takeBattleVerdict() {
 
 // 更新结束事件里改了等级、气血或魂力以后，主结构的派生字段（称号、战力、对比、魂力上限、自动状态……）整份重算：
 // 和 MVU 每条命令后过的是同一遍结构，结果一致。保留脚本盖章的 战斗.裁决（DV 默认置空）与叙事核心、金手指扩展键。
-function refreshDerived(stat) {
+function refreshDerived(stat, opts) {
   const keep = SBC_NOTES.slice();
   const stampedVerdict = stat && stat.战斗 && stat.战斗.裁决 ? JSON.parse(JSON.stringify(stat.战斗.裁决)) : null;
-  const fresh = Schema.parse(JSON.parse(JSON.stringify(stat)));
+  const prevLock = DL_PARSE_CTX.lockAct;
+  const prevSkip = DL_PARSE_CTX.skipGodGuard;
+  let fresh;
+  try {
+    DL_PARSE_CTX.lockAct = !!(opts && opts.lockAct);
+    DL_PARSE_CTX.skipGodGuard = !!(opts && opts.skipGodGuard);
+    fresh = Schema.parse(JSON.parse(JSON.stringify(stat)));
+  } finally {
+    DL_PARSE_CTX.lockAct = prevLock;
+    DL_PARSE_CTX.skipGodGuard = prevSkip;
+  }
   if (stampedVerdict && fresh.战斗) fresh.战斗.裁决 = stampedVerdict;
   Object.assign(stat, fresh);
   SBC_NOTES.length = 0;
@@ -16242,7 +16560,15 @@ function refreshDerived(stat) {
 // 跨部转场、气运把关都要对比更新前后两份数据，所以放在 MVU 更新结束事件里做
 async function watchCrossPart() {
   await waitGlobalInitialized('Mvu');
+  const tev = (window.tavern_events || W.tavern_events || {});
+  eventOn(tev.MESSAGE_RECEIVED || 'message_received', () => { pendingAiTurn = true; });
+  eventOn(tev.MESSAGE_SWIPED || 'message_swiped', () => { pendingAiTurn = true; });
+  eventOn(tev.CHAT_CHANGED || 'chat_id_changed', () => { W.setTimeout(syncInitialSettledFloor, 0); });
+  syncInitialSettledFloor();
+
   eventOn(Mvu.events.VARIABLE_UPDATE_ENDED, (variables, before) => {
+    const extRepair = batchExtRepair || isSameFloorExternalRepair();
+    batchExtRepair = false;
     try {
       const log = crossPart(before && before.stat_data, variables && variables.stat_data);
       if (log) console.info('[斗罗ZOD] 跨部转场', log);
@@ -16255,10 +16581,10 @@ async function watchCrossPart() {
     } catch (e) {
       console.error('[斗罗ZOD] 气运把关失败，气运保持 AI 写的样子', e);
     }
-    // 修行簿（§27.3）：按课单结算修炼进度、蓄积、自动运转和回气；主角无事由的升级改回。要在宗门把关之前跑，提醒由宗门把关一起写进 脚本提醒
+    // 修行簿（§27.3）：按课单结算修炼进度、蓄积、自动运转和回气；主角无事由的升级改回（同楼外部修档开启时放行，ADR 0019）
     try {
-      const r = settleTraining(before && before.stat_data, variables && variables.stat_data);
-      if (r.refresh) refreshDerived(variables.stat_data);
+      const r = settleTraining(before && before.stat_data, variables && variables.stat_data, { externalRepair: extRepair });
+      if (r.refresh) refreshDerived(variables.stat_data, { skipGodGuard: extRepair });
       if (r.log.length) console.info('[斗罗ZOD] 修行簿结算', r.log);
     } catch (e) {
       console.error('[斗罗ZOD] 修行簿结算失败，等级保持 AI 写的样子', e);
@@ -16268,18 +16594,23 @@ async function watchCrossPart() {
       const verdict = takeBattleVerdict();
       if (verdict && variables && variables.stat_data) {
         settleBattleDice(before && before.stat_data, variables.stat_data, verdict);
-        refreshDerived(variables.stat_data);
+        refreshDerived(variables.stat_data, { skipGodGuard: extRepair });
       }
     } catch (e) {
       console.error('[斗罗ZOD] 战斗对抗骰记账失败，保持当前变量', e);
     }
-    // 宗门与血脉：兴衰一格、单轮幅度、月结、完工、陨落、遗传建议；最后整份重写 脚本提醒
+    // 宗门与血脉：兴衰一格、单轮幅度、月结、完工、陨落、遗传建议；最后整份重写 脚本提醒（同楼外部修档开启时放行限幅）
     try {
-      const log = guardSect(before && before.stat_data, variables && variables.stat_data, Math.random, { heir: takeHeirPass() });
+      const log = guardSect(before && before.stat_data, variables && variables.stat_data, Math.random, { heir: takeHeirPass(), externalRepair: extRepair });
       if (log && log.log.length) console.info('[斗罗ZOD] 宗门血脉把关', log.log);
+      if (extRepair && variables && variables.stat_data) refreshDerived(variables.stat_data, { skipGodGuard: true });
     } catch (e) {
       console.error('[斗罗ZOD] 宗门血脉把关失败，宗门与血脉保持 AI 写的样子', e);
     }
+    // 记录本楼已完成首次结算，供后续同楼外部修档识别
+    pendingAiTurn = false;
+    const sig = currentFloorSig();
+    if (sig) settledFloorKey = sig;
   });
 }
 
@@ -16287,7 +16618,55 @@ $(() => {
   if (typeof installDLExt === 'function') {
     try { installDLExt(); } catch (e) { console.error('[斗罗ZOD] 扩展主机挂载失败', e); }
   }
+  try {
+    W.__DL_REFRESH_DERIVED__ = (stat) => { if (stat && typeof stat === 'object') refreshDerived(stat, { skipGodGuard: extRepairEnabled() }); };
+  } catch (_) { /* ignore */ }
+  // 故事神谕 / 变量管理器统一兼容 Schema 暴露（ADR 0019）：拦截本 iframe 内 mvu_zod 对 registerVariableSchema 的调用，
+  // 改传合并 叙事核心 / 金手指 的 ExternalSchema，同时保持 mvu_zod 内部命令认领仍走纯 Schema（不破 ADR 0008）
+  const rawRegVarSchema = typeof window !== 'undefined' && typeof window.registerVariableSchema === 'function'
+    ? window.registerVariableSchema
+    : (typeof registerVariableSchema === 'function' ? registerVariableSchema : null);
+  const ExternalSchema = buildExternalSchema(z, Schema, {
+    getExtSchemas: () => (W && W.__DL_EXT_SCHEMAS__) || null,
+    isExternalRepair: () => extRepairEnabled(),
+  });
+  let extSchemaReg = false;
+  if (rawRegVarSchema) {
+    const wrappedReg = (_sc, opts) => {
+      extSchemaReg = true;
+      return rawRegVarSchema(z.object({ stat_data: ExternalSchema }), opts || { type: 'message' });
+    };
+    try { window.registerVariableSchema = wrappedReg; } catch (_) {
+      try { Object.defineProperty(window, 'registerVariableSchema', { value: wrappedReg, configurable: true, writable: true }); } catch (__) { /* ignore */ }
+    }
+  }
+  // 跳幕延迟推进 + 同楼外部修档上下文（批内锁在起始幕防同编号事件串台，整批命令结束后再推进并暂存本幕结案快照供成就判定）
+  eventOn('mag_command_parsed_for_zod', () => {
+    DL_PARSE_CTX.lockAct = true;
+    batchExtRepair = isSameFloorExternalRepair();
+    DL_PARSE_CTX.skipGodGuard = batchExtRepair;
+  });
   registerMvuSchema(Schema);
+  eventOn('mag_command_parsed_for_zod', () => {
+    DL_PARSE_CTX.lockAct = false;
+    DL_PARSE_CTX.skipGodGuard = false;
+  });
+  eventOn('mag_command_parsed_ended_for_zod', (variables) => {
+    DL_PARSE_CTX.lockAct = false;
+    const ext = batchExtRepair;
+    DL_PARSE_CTX.skipGodGuard = false;
+    const stat = variables && variables.stat_data;
+    if (!stat || typeof stat !== 'object' || !stat.时空 || !stat.主角) return;
+    try {
+      if (stat.原作指导 && typeof stat.原作指导 === 'object') {
+        W.__DL_SETTLED_GUIDE__ = { guide: JSON.parse(JSON.stringify(stat.原作指导)), at: Date.now() };
+      }
+    } catch (_) { /* ignore */ }
+    try { refreshDerived(stat, { lockAct: false, skipGodGuard: ext }); } catch (e) { console.warn('[斗罗ZOD] 批末幕推进结算失败', e); }
+  });
+  if (rawRegVarSchema && !extSchemaReg) {
+    try { rawRegVarSchema(z.object({ stat_data: ExternalSchema }), { type: 'message' }); } catch (_) { /* ignore */ }
+  }
   watchCrossPart();
 });
 

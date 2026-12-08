@@ -1,4 +1,4 @@
-// 斗罗远程正文 core-wannianheimu.js 3.1.1
+// 斗罗远程正文 core-wannianheimu.js 3.2.0
 // 斗罗核心·万年黑幕：由 源码/build.py 生成，勿手改。结构见 源码/叙事核心/核心/万年黑幕.js，主页面代码见 源码/叙事核心/页面/，接线见 源码/叙事核心/入口.js。
 import { registerMvuSchema } from "https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource/dist/util/mvu_zod.js";
 
@@ -481,8 +481,14 @@ const coreSchema = CORE_DEF.schema(z);
 let liveVars = null; // mvu_zod 处理这一批命令时的“当前变量”（见 结构.js）
 const rootSchema = coreRootSchema(z, CORE, coreSchema, () => (liveVars && liveVars.stat_data) || null);
 function registerSchema() {
-  // 变量管理器里的结构展示留给斗罗ZOD：本 iframe 里的 registerVariableSchema 关掉（只影响本脚本，mvu_zod 每处理一次都会调它）
-  try { window.registerVariableSchema = undefined; } catch (_) { /* 改不了就算了，只影响变量管理器的显示 */ }
+  // 变量管理器与故事神谕的统一校验结构留给斗罗ZOD（ADR 0019）：本 iframe 彻底屏蔽 registerVariableSchema，并把子结构登记到主窗口供斗罗ZOD合并
+  try {
+    const reg = W.__DL_EXT_SCHEMAS__ || (W.__DL_EXT_SCHEMAS__ = { core: {}, gf: {} });
+    if (reg && reg.core) reg.core[CORE] = coreSchema;
+  } catch (_) { /* ignore */ }
+  try { window.registerVariableSchema = undefined; } catch (_) {
+    try { Object.defineProperty(window, 'registerVariableSchema', { value: undefined, configurable: true, writable: true }); } catch (__) { /* 改不了就算了 */ }
+  }
   if (typeof registerVariableSchema === 'function') console.info(`[${NAME}] 关不掉 registerVariableSchema，变量管理器可能显示本核心的结构`);
   // 紧挨着 mvu_zod 的处理器前后登记：同一事件按登记顺序调用，前一个记下当前变量，后一个清掉。
   // 这四个监听器不进 stops：它们必须和 mvu_zod 的处理器同生共死（都随本 iframe 由酒馆助手收走），不能先被撤掉
@@ -596,6 +602,7 @@ function destroy() {
   for (const s of stops.splice(0)) { try { s(); } catch (_) { /* 已注销 */ } }
   try { lock.detach(); } catch (_) { /* 主页面已关 */ }
   unmount();
+  try { if (W.__DL_EXT_SCHEMAS__ && W.__DL_EXT_SCHEMAS__.core && W.__DL_EXT_SCHEMAS__.core[CORE] === coreSchema) delete W.__DL_EXT_SCHEMAS__.core[CORE]; } catch (_) { /* ignore */ }
   try { if (W[GLOBAL] && W[GLOBAL].destroy === destroy) delete W[GLOBAL]; } catch (_) { /* 主页面已关 */ }
 }
 function start() {
