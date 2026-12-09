@@ -1,4 +1,4 @@
-// 斗罗远程正文 story-window.js 3.2.1
+// 斗罗远程正文 story-window.js 3.3.0
 // 斗罗剧情窗口：由 源码/build.py 生成，勿手改。规则见 源码/开局/窗口.js，接线见 源码/开局/剧情窗口.js。
 /* 斗罗变量 · 共用规则（纯函数，不碰 z、不碰宿主）
  * 构建时原样拼进 ZOD 脚本；测试时用 vm 载入。
@@ -2510,7 +2510,7 @@ function parseActText(text) {
   return out;
 }
 
-const DL_BOOK = {"repo": "1798547983tt/douluo-card-scripts", "major": 3, "min": "3.2.1", "cdns": ["https://testingcf.jsdelivr.net/gh/", "https://cdn.jsdelivr.net/gh/", "https://fastly.jsdelivr.net/gh/"], "channels": ["https://testingcf.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://cdn.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://fastly.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://raw.githubusercontent.com/1798547983tt/douluo-card-scripts/main/channels.json"], "wait": 4000};
+const DL_BOOK = {"repo": "1798547983tt/douluo-card-scripts", "major": 3, "min": "3.3.0", "cdns": ["https://testingcf.jsdelivr.net/gh/", "https://cdn.jsdelivr.net/gh/", "https://fastly.jsdelivr.net/gh/"], "channels": ["https://testingcf.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://cdn.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://fastly.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://raw.githubusercontent.com/1798547983tt/douluo-card-scripts/main/channels.json"], "wait": 4000};
 /* 斗罗世界书：远程安装与更新（设计见 变量系统/远程世界书/设计.md）
  * 卡里可以不带世界书（轻量版），开局页或剧情窗口面板从 jsDelivr 下载整本，按酒馆自己“导入卡内世界书”的三步写进去：
  *   convertCharacterBook → saveWorldInfo(名, 数据, true) → updateWorldInfoList（都在 SillyTavern.getContext() 里）。

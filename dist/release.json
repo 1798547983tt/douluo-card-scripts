@@ -1,5 +1,5 @@
 {
-  "version": "3.2.1",
+  "version": "3.3.0",
   "major": 3,
   "repo": "1798547983tt/douluo-card-scripts",
   "cdns": [
@@ -15,6 +15,9 @@
   ],
   "wait": 4000,
   "notes": [
+    "3.3.0 视觉与阅读双引擎大重构：开局建档全面升级为暖白棉纸典藏界面，接入六部女主（千仞雪/唐舞桐/创世神/小舞/古月娜/白秀秀）静态水彩立绘与 Live2D 动态伴读画卷，支持择部斜切悬停微动、切步零重播伴读、一键热更新预下载至浏览器本地缓存，并优化手机横屏适配与第 02 步篇目横向滚动位置记忆",
+    "正文美化彻底独立重构（不再随状态栏主题联动）：全新推出「象牙暖白 / 极简白 / 光学棱镜」三套独立阅读画卷，右上角新增全局阅读控件（主题/字号/字体样式/动效开关）与方正魂环边框头像；严格限定行首单独成行的 <content> 才触发渲染以防思维链误触，兼容第三方前端标签并实现零闪烁流式渲染",
+    "同步升级线上斗罗创意工坊为同款暖白棉纸典藏界面与六女主斜切悬停微动横幅",
     "3.2.1 紧急修复：修复 v3.2.0 流式输出时正文楼层反复闪空塌陷与滚动条上下抖动的问题（恢复 MutationObserver 微任务同帧填回 <content> 占位与状态栏 ResizeObserver 同帧尺寸同步）",
     "3.2.0 性能、体验与战力全面升级：优化开局选气运分批渲染与长对话离屏停帧/线性清理防卡顿；修复跳幕事件串幕与孤立事件原因；全面适配手机端与 TT 酒馆武魂觉醒殿/图鉴；兼容「故事神谕」外部修档插件并新增外部修档直写开关",
     "优化抽奖大幅降低功法出货并支持待入账舍弃与状态栏批量遗忘功法；升级双生/三生武魂最高品质基线与极致属性严谨战力/对抗骰压制；新增主角武魂简介持久化，以及开局身份页可选「细化人设」与分时代预设/随机灵感",
@@ -369,7 +372,7 @@
     "bytes": 957638
   },
   "music": {
-    "repo": "1798547983tt/douluo-card-media",
+    "repo": "1798547983tt/douluo-card-scripts",
     "ready": false,
     "full": {
       "file": "music-full.js",
@@ -381,6 +384,71 @@
       "h53": "0e4b5c0ebb8c69",
       "bytes": 4479068
     }
+  },
+  "openingMedia": {
+    "repo": "1798547983tt/douluo-card-scripts",
+    "branch": "main",
+    "ref": "3.3.0",
+    "prefix": "opening/videos/",
+    "version": "1.0.0",
+    "ready": true,
+    "totalBytes": 5064573,
+    "videos": [
+      {
+        "num": "01",
+        "part": "斗1",
+        "key": "qianrenxue",
+        "name": "千仞雪",
+        "file": "qianrenxue.mp4",
+        "bytes": 922469,
+        "hash": "37cfb09e512e7cf0"
+      },
+      {
+        "num": "02",
+        "part": "斗2",
+        "key": "tangwutong",
+        "name": "唐舞桐",
+        "file": "tangwutong.mp4",
+        "bytes": 1112565,
+        "hash": "f5ca87fce8a11d12"
+      },
+      {
+        "num": "03",
+        "part": "神界",
+        "key": "chuangshishen",
+        "name": "创世神",
+        "file": "chuangshishen.mp4",
+        "bytes": 909255,
+        "hash": "b8c1d69cfc7f793b"
+      },
+      {
+        "num": "04",
+        "part": "英雄",
+        "key": "xiaowu",
+        "name": "小舞",
+        "file": "xiaowu.mp4",
+        "bytes": 861691,
+        "hash": "7bcf6bbe2327d951"
+      },
+      {
+        "num": "05",
+        "part": "斗3",
+        "key": "guyuena",
+        "name": "古月娜",
+        "file": "guyuena.mp4",
+        "bytes": 728224,
+        "hash": "9a3e0deaf889abf2"
+      },
+      {
+        "num": "06",
+        "part": "斗4",
+        "key": "baixiuxiu",
+        "name": "白秀秀",
+        "file": "baixiuxiu.mp4",
+        "bytes": 530369,
+        "hash": "dbb58d22bd40fb5e"
+      }
+    ]
   },
   "regexes": [
     {
@@ -403,7 +471,7 @@
     {
       "id": "9d1f4c2a-6b3e-4e8f-a1c7-2f5d8b0e4a61",
       "scriptName": "斗罗正文区（占位）",
-      "findRegex": "/^[ \\t]*<content>(?:(?!^[ \\t]*<content>)[\\s\\S])*?(?:<\\/content>|(?![\\s\\S]))/gim",
+      "findRegex": "/^<content>[ \\t]*(?:\\r?\\n|$)(?:(?!^<content>[ \\t]*(?:\\r?\\n|$))[\\s\\S])*?(?:<\\/content>[ \\t]*(?=\\r?\\n|$)|(?=^<UpdateVariable>[ \\t]*(?:\\r?\\n|$))|(?![\\s\\S]))/gim",
       "replaceString": "<div data-dl-content=\"1\"></div>",
       "trimStrings": [],
       "placement": [
