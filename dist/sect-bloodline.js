@@ -1,4 +1,4 @@
-// 斗罗远程正文 sect-bloodline.js 3.3.1
+// 斗罗远程正文 sect-bloodline.js 3.4.0
 // 斗罗宗门血脉：由 源码/build.py 生成，勿手改。规则见 源码/共用/宗门血脉.js、成就判定.js、源码/宗门血脉/换代.js，接线见 源码/宗门血脉/入口.js。
 /* 斗罗变量 · 共用规则（纯函数，不碰 z、不碰宿主）
  * 构建时原样拼进 ZOD 脚本；测试时用 vm 载入。
@@ -54,7 +54,7 @@ function parseCnInt(s) {
 function parseAmount(v) {
   if (isNum(v)) return v;
   if (typeof v !== 'string') return null;
-  const s = v.replace(/[\s,，]/g, '').replace(/(年|级|点|%|％)$/u, '').replace(/^约/u, '');
+  const s = v.replace(/[\s,，]/g, '').replace(/(?:字斗铠|年|级|点|字|%|％)$/u, '').replace(/^约/u, '');
   if (!s) return null;
   let m = s.match(/^(-?\d+(?:\.\d+)?)(万|亿)?$/u);
   if (m) return Number(m[1]) * (m[2] === '万' ? 1e4 : m[2] === '亿' ? 1e8 : 1);
@@ -3038,6 +3038,9 @@ function heirWeights(stat) {
 }
 
 /** 换代规则里当前叙事核心、金手指的那两节（工坊导入的没写就给一句通用提醒） */
+const HEIR_CORE_FALLBACK = Object.freeze({
+  前尘回响: '一周目记忆与前世因果契约锚定初代旧主角；换代后新传人非前世本人，尚存于世的长生或成神重生故人视传人为“故人血裔/衣钵传人”（爱屋及乌或余怨迁怒），回响已折半，新传人的洞明已重置为 0、前尘碎片清空重探。',
+});
 function heirRules(stat) {
   const out = [];
   const R = (typeof SBC_ACH !== 'undefined' && SBC_ACH && SBC_ACH.换代规则) || {};
@@ -3045,7 +3048,8 @@ function heirRules(stat) {
   const gf = stat.金手指 && stat.金手指.类型;
   for (const [k, label] of [[core, '叙事核心'], [gf, '金手指']]) {
     if (!k) continue;
-    out.push(R[k] ? `${label}「${k}」换代规则：\n${R[k]}` : `${label}「${k}」没有写换代规则：数据原样保留，首轮按新主角重新校准。`);
+    const rule = R[k] || (label === '叙事核心' ? HEIR_CORE_FALLBACK[k] : null);
+    out.push(rule ? `${label}「${k}」换代规则：\n${rule}` : `${label}「${k}」没有写换代规则：数据原样保留，首轮按新主角重新校准。`);
   }
   return out;
 }

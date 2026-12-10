@@ -857,5 +857,70 @@
         "part-04.json": "78469142e8ced530c7513f5cd2a9208cab733c8f32a951951bd59401e09c9ff6"
       }
     }
+  },
+  "3.4.0": {
+    "files": {
+      "floor.js": "c56265afd15469f691a61d1d67bf8762c1f0f405ee2d1c94509744fe27228ad3",
+      "zod.js": "056b8dd2ba4260328598c93ef2b8db5573dbc016fab6fdd4b9d79328a9012749",
+      "story-window.js": "dcd924728cb91cb13b0a8eb49975b298868decae33d02a57d6614103bd060d66",
+      "opening.js": "6a444e1f72359d5d80b8f5a16c19ecb119597730f9d22f72e236bfbc02fcb481",
+      "workshop.js": "b73b081213c2df2c8d6dd8de384ad1f929aae1ae425fbe09051231ae245186b7",
+      "phone.js": "381e6873ef6a0b579d557a1f67b5312359c049fd110c581bd153b85db197bdd5",
+      "status-bar.js": "cc969ef51ca2757a1a6e5e5795460d19efb6896eb0bd8ebe40c06b5821002a22",
+      "core-wannianheimu.js": "f2fdb1964e4208dce3ce8ce6a89c71d39f79779c99a61fd2c287c96bf61a4ac9",
+      "core-quanyuanjiahao.js": "91dd4414b6a0a3ced052a16bf8b5075f506e769cc7a7a50dc2f041cf13736ea9",
+      "core-shenjiewuran.js": "c00fddeaf78cf09b6dfc47c16f7a7911cf201ad4d554a9e377addbd58820bf3e",
+      "core-zuojianqiukong.js": "174a5f3bf9945c219c790eb264840c4769c508835f360f9a47a996a18f4b4fb3",
+      "core-zhushenweiguan.js": "770af3bc93f16471f116c3e05a2bf6c2c3697ed2148985eb6896a5e66e49377d",
+      "core-yiguanxiuluo.js": "d8ddb600d3cdf374986e9865e6f16f05d89663472546040c53b5cfc56e3a0d8f",
+      "core-zhutianliechang.js": "65e027c4634b3cea6ab0b0e8e4498bf25fbcc53a9b0382f50d496851cef77bed",
+      "core-qianchenhuixiang.js": "b1cce8a547b81fa0efebe365bcc88079e092237a4232b2498df34044919f98b8",
+      "gf-weilaimoniqi.js": "e6128daf56b10bc2a95039263874cc9419d4b577487942122107f1733385a168",
+      "gf-shenlanjiadian.js": "8f87f382482e119d69685bcefaaed4af6180a8a940fe892e7f73fa396e9aaa37",
+      "gf-zhutiandaida.js": "52f766ee2364ceb69bd4a41c36940cd1d0dce864937cb57d26eff6b85dddc5b1",
+      "gf-qiandaodaka.js": "4c8ed7b5dd913fbd23033482bac9e38a7a8c68d6cbd99e7007a38a1d8e4e6542",
+      "gf-choujiang.js": "3f89eb9b5069931b149faadb913d916a60ca6fa5edbc3ec04aa369c09915b3f2",
+      "gf-kuashidailiaotianqun.js": "fef56912cc41b0f51ee35e81b124f18fd071e56035e84cff2968df13e2a55ad1",
+      "sect-bloodline.js": "94644b7c554c14d78a07144d44293dea116706648489f02c2fd8f4ebbebf4ea7",
+      "avatar.js": "fa3cca639c62d5a9ea708e33c298bc63cdc9688e1efac1822c5f87d0bdf662e2",
+      "release.json": "dd04bc0a29435ee6aedba6778d1baecf20795bef96dae46b0c1b43166e00e2d3"
+    },
+    "scripts": {
+      "floor.js": "斗罗楼层",
+      "zod.js": "斗罗ZOD",
+      "story-window.js": "斗罗剧情窗口",
+      "opening.js": "斗罗开局",
+      "workshop.js": "斗罗创意工坊",
+      "phone.js": "斗罗小手机",
+      "status-bar.js": "斗罗状态栏",
+      "core-wannianheimu.js": "斗罗核心·万年黑幕",
+      "core-quanyuanjiahao.js": "斗罗核心·全员嘉豪",
+      "core-shenjiewuran.js": "斗罗核心·神界污染",
+      "core-zuojianqiukong.js": "斗罗核心·做减求空",
+      "core-zhushenweiguan.js": "斗罗核心·诸神围观",
+      "core-yiguanxiuluo.js": "斗罗核心·衣冠修罗",
+      "core-zhutianliechang.js": "斗罗核心·诸天猎场",
+      "core-qianchenhuixiang.js": "斗罗核心·前尘回响",
+      "gf-weilaimoniqi.js": "斗罗金手指·未来模拟器",
+      "gf-shenlanjiadian.js": "斗罗金手指·深蓝加点",
+      "gf-zhutiandaida.js": "斗罗金手指·诸天代打",
+      "gf-qiandaodaka.js": "斗罗金手指·签到打卡",
+      "gf-choujiang.js": "斗罗金手指·抽奖",
+      "gf-kuashidailiaotianqun.js": "斗罗金手指·跨时代聊天群",
+      "sect-bloodline.js": "斗罗宗门血脉"
+    },
+    "book": {
+      "书版本": "0f9b4aa2bc2d",
+      "标签": "3.4.0",
+      "条数": 1398,
+      "字节": 19506570,
+      "files": {
+        "manifest.json": "548dc2eaf3618ff94c8bb6d038b8a1b5e1b6ec0236e3e8d720d654588a8e0bfa",
+        "part-01.json": "56cf984e1e8459cbb1f9db5a027876f3a8082e89624821f85fb17194251d0956",
+        "part-02.json": "7aaf1f10432f2a2b6d1691de5ea7e13b843f2cdf611e9dc7ef7bdc6952e29ccb",
+        "part-03.json": "96356a7e8680e1fb441c2ffe4be2a43458fd62381a6b30a248227808f9941580",
+        "part-04.json": "ecbe44d55e7d431f54b26213a269c40089bdba21524441ce7af4017277bf1c7b"
+      }
+    }
   }
 }

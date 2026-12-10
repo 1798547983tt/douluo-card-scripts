@@ -1,4 +1,4 @@
-// 斗罗远程正文 story-window.js 3.3.1
+// 斗罗远程正文 story-window.js 3.4.0
 // 斗罗剧情窗口：由 源码/build.py 生成，勿手改。规则见 源码/开局/窗口.js，接线见 源码/开局/剧情窗口.js。
 /* 斗罗变量 · 共用规则（纯函数，不碰 z、不碰宿主）
  * 构建时原样拼进 ZOD 脚本；测试时用 vm 载入。
@@ -54,7 +54,7 @@ function parseCnInt(s) {
 function parseAmount(v) {
   if (isNum(v)) return v;
   if (typeof v !== 'string') return null;
-  const s = v.replace(/[\s,，]/g, '').replace(/(年|级|点|%|％)$/u, '').replace(/^约/u, '');
+  const s = v.replace(/[\s,，]/g, '').replace(/(?:字斗铠|年|级|点|字|%|％)$/u, '').replace(/^约/u, '');
   if (!s) return null;
   let m = s.match(/^(-?\d+(?:\.\d+)?)(万|亿)?$/u);
   if (m) return Number(m[1]) * (m[2] === '万' ? 1e4 : m[2] === '亿' ? 1e8 : 1);
@@ -1859,7 +1859,7 @@ const ACT_INDEX = {"部":[{"名":"斗1","前史篇":"斗罗大陆前史篇","前
  *   [mvu_update]叙事核心·万年黑幕·变量更新规则   排在原有更新规则之后
  * 当前聊天选了哪个核心，就只开它的那几条，别的核心的条目全关。
  */
-const CORES = Object.freeze(['万年黑幕', '全员嘉豪', '神界污染', '做减求空', '诸神围观', '衣冠修罗', '诸天猎场']);
+const CORES = Object.freeze(['万年黑幕', '全员嘉豪', '神界污染', '做减求空', '诸神围观', '衣冠修罗', '诸天猎场', '前尘回响']);
 const NO_CORE = '无核心';
 const CORE_ID_RE = /^[^·\s/]{1,12}$/u;
 const CORE_INFO = Object.freeze({
@@ -1870,6 +1870,7 @@ const CORE_INFO = Object.freeze({
   诸神围观: Object.freeze({ 全名: '诸神围观·神座打赏', 题: '神座打赏', 引: '云端坐满了无聊的神明，你的悲欢是祂们的消遣。' }),
   衣冠修罗: Object.freeze({ 全名: '衣冠修罗·皆为利往', 题: '皆为利往', 引: '情义是筹码不够时的体面，至亲是尚未养熟的魂环。' }),
   诸天猎场: Object.freeze({ 全名: '诸天猎场·夺舍迷局', 题: '夺舍迷局', 引: '熟悉的皮囊底下换了芯子，每个人都在拿这方世界换赏金。' }),
+  前尘回响: Object.freeze({ 全名: '前尘回响·唯君忘川', 题: '唯君忘川', 引: '故人携上一世的爱恨归来，唯独你饮尽忘川，不识旧时月。' }),
 });
 const CORE_ENTRY = /^(?:\[mvu_update\]\s*)?叙事核心·([^·\s/]{1,12})·\s*\S[^\r\n]*$/u;
 
@@ -1957,6 +1958,86 @@ function corePlan(entries, core) {
   return { 改动, 开着 };
 }
 
+// ── 前尘回响 · 原著名册与前世契约纯函数（开局与核心脚本共用） ──
+const PAST_ECHO_SCALES = Object.freeze(['指定人选', '重要群像', '在册全员']);
+const PAST_ECHO_TAGS = Object.freeze(['白月光殉道', '救命恩重', '挚爱背叛', '宿敌血债', '师徒反目', '单向亏欠', '并肩战死', '旧世纠葛']);
+const PAST_ECHO_KARMA_MAX = 64;
+const PAST_ECHO_ROSTER_MAX = 120;
+
+const cleanCanonName = (s) => String(s == null ? '' : s).replace(/[（(][^）)]*[）)]/gu, '').replace(/\s+/gu, '').trim();
+
+/** 取某一部的原著人物分档名册 [{ 名, 档, 族, 别 }]；未注入名册时返回空数组 */
+function pastEchoRosterFor(part) {
+  const R = typeof CANON_ROSTER !== 'undefined' && CANON_ROSTER && CANON_ROSTER.部;
+  return (R && part && Array.isArray(R[part])) ? R[part] : [];
+}
+
+/** 判断两个角色名是否指向同一位原著人物（兼容雪清河/千仞雪、王冬/王冬儿/唐舞桐、冻千秋/白秀秀等别名） */
+function isSameCanonPerson(a, b, part) {
+  const ca = cleanCanonName(a), cb = cleanCanonName(b);
+  if (!ca || !cb) return false;
+  if (ca === cb) return true;
+  const R = typeof CANON_ROSTER !== 'undefined' && CANON_ROSTER && CANON_ROSTER.部;
+  if (!R) return false;
+  const pools = part && Array.isArray(R[part]) ? [R[part]] : Object.values(R);
+  for (const list of pools) {
+    for (const item of list || []) {
+      if (!item || !item.名) continue;
+      const names = [cleanCanonName(item.名)].concat(Array.isArray(item.别) ? item.别.map(cleanCanonName) : []);
+      if (names.includes(ca) && names.includes(cb)) return true;
+    }
+  }
+  return false;
+}
+
+/** 规范化前尘回响的开局契约配置；前世总纲与每条纠葛均不截断字数 */
+function normalizePastEcho(raw, opts) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const part = o.part || null;
+  const heroName = o.excludeHero ? String(o.heroName || '').trim() : '';
+  const isHero = (n) => !!(heroName && isSameCanonPerson(n, heroName, part));
+
+  const scale = PAST_ECHO_SCALES.includes(src.重生规模) ? src.重生规模 : '指定人选';
+  const summary = typeof src.前世总纲 === 'string' ? src.前世总纲.trim() : '';
+  const blind = src.未知隐情 === true || src.未知隐情 === 'true';
+
+  const roster = [];
+  const addRoster = (v) => {
+    const nm = typeof v === 'string' ? v.trim().slice(0, 30) : '';
+    if (!nm || isHero(nm)) return;
+    if (!roster.some((x) => isSameCanonPerson(x, nm, part))) roster.push(nm);
+  };
+  if (Array.isArray(src.重生名单)) src.重生名单.forEach(addRoster);
+
+  const karmas = [];
+  const rawKarmas = Array.isArray(src.前世因果) ? src.前世因果 : [];
+  for (const item of rawKarmas) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const who = typeof item.人物 === 'string' ? item.人物.trim().slice(0, 30) : '';
+    const tagRaw = typeof item.性质 === 'string' ? item.性质.trim().slice(0, 20) : '';
+    const tag = tagRaw || '旧世纠葛';
+    const text = typeof item.纠葛 === 'string' ? item.纠葛.trim() : '';
+    if (o.keepDraftRows) {
+      if (!who && !text && !tagRaw) continue;
+      karmas.push({ 人物: who, 性质: tag, 纠葛: text });
+    } else {
+      if (!who || !text || isHero(who)) continue;
+      karmas.push({ 人物: who, 性质: tag, 纠葛: text });
+      if (scale === '指定人选') addRoster(who);
+    }
+    if (karmas.length >= PAST_ECHO_KARMA_MAX) break;
+  }
+
+  return {
+    重生规模: scale,
+    重生名单: roster.slice(0, PAST_ECHO_ROSTER_MAX),
+    前世总纲: summary,
+    未知隐情: blind,
+    前世因果: karmas,
+  };
+}
+
 /* 斗罗 · 金手指的共用规则（纯函数，不碰宿主、不碰 DOM）
  * 开局、剧情窗口、六个金手指脚本都拼进这一段，规则只有一份。术语见 CONTEXT.md“金手指”一节，决定见 设计决定.md §24，契约见 气运金手指/变量契约.md §2。
  *
@@ -2010,7 +2091,7 @@ const GF_DROP_TARGETS = Object.freeze([
   '行囊', '钱包', '武魂', '魂环', '魂骨', '领域', '功法', '天赋能力',
   '生效状态', '精神力', '魂力等级', '辅助职业', '气运', '面板', '其他',
 ]);
-const GF_REWARD_SOURCES = Object.freeze(['签到', '抽奖', '加点', '任务', '红包', '代打', '推演']);
+const GF_REWARD_SOURCES = Object.freeze(['签到', '抽奖', '加点', '任务', '红包', '代打', '推演', '商店']);
 const GF_REWARD_TIERS = Object.freeze(['彩', '金', '红', '紫', '黄', '白']);
 const GF_TIER_UP = Object.freeze(['白', '黄', '紫', '红', '金', '彩']);
 const GF_TASK_CATS = Object.freeze(['主线', '日常', '突发']);
@@ -2510,7 +2591,7 @@ function parseActText(text) {
   return out;
 }
 
-const DL_BOOK = {"repo": "1798547983tt/douluo-card-scripts", "major": 3, "min": "3.3.1", "cdns": ["https://testingcf.jsdelivr.net/gh/", "https://cdn.jsdelivr.net/gh/", "https://fastly.jsdelivr.net/gh/"], "channels": ["https://testingcf.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://cdn.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://fastly.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://raw.githubusercontent.com/1798547983tt/douluo-card-scripts/main/channels.json"], "wait": 4000};
+const DL_BOOK = {"repo": "1798547983tt/douluo-card-scripts", "major": 3, "min": "3.4.0", "cdns": ["https://testingcf.jsdelivr.net/gh/", "https://cdn.jsdelivr.net/gh/", "https://fastly.jsdelivr.net/gh/"], "channels": ["https://testingcf.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://cdn.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://fastly.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://raw.githubusercontent.com/1798547983tt/douluo-card-scripts/main/channels.json"], "wait": 4000};
 /* 斗罗世界书：远程安装与更新（设计见 变量系统/远程世界书/设计.md）
  * 卡里可以不带世界书（轻量版），开局页或剧情窗口面板从 jsDelivr 下载整本，按酒馆自己“导入卡内世界书”的三步写进去：
  *   convertCharacterBook → saveWorldInfo(名, 数据, true) → updateWorldInfoList（都在 SillyTavern.getContext() 里）。
