@@ -1,4 +1,4 @@
-// 斗罗远程正文 zod.js 3.4.0
+// 斗罗远程正文 zod.js 3.5.0
 // 斗罗ZOD：由 源码/build.py 生成，勿手改。源码见 源码/共用/规则.js、源码/共用/宗门血脉.js、源码/共用/修行簿.js、源码/zod/。
 import { registerMvuSchema } from "https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource/dist/util/mvu_zod.js";
 
@@ -149,11 +149,37 @@ function inHeroSpan(index, key, explicit) {
   const lo = sjEnd != null ? sjEnd : PART_START.神界;
   return key > lo && key <= yxEnd;
 }
+// 斗3《龙王传说前史篇》第 4–14 幕（16346–22625 年凡间历史）与《神界传说》时间重叠：
+// 当玩家开局选斗3 或当前已在斗3 凡间线（未显式切入神界时层）且未越过斗3 正篇终局时，粘性保持归属“斗3”
+function explicitDou3Track(index, hint) {
+  if (!hint) return false;
+  if (hint === '斗3') return true;
+  if (!isObj(hint)) return false;
+  if (hint.时层 === '神界') return false;
+  if (hint.当前部 === '斗3') return true;
+  if (typeof hint.幕 === 'string' && hint.幕) {
+    const d3 = ((index && index.部) || []).find((b) => b.名 === '斗3');
+    if (d3) {
+      if (d3.前史篇 && hint.幕.startsWith(d3.前史篇)) return true;
+      if (d3.前史.some((a) => a[0] === hint.幕) || d3.正篇.some((a) => a[0] === hint.幕)) return true;
+    }
+  }
+  return false;
+}
+function inDou3MortalSpan(index, key) {
+  const d3End = partEnd(index, '斗3');
+  if (d3End == null) return false;
+  const d2End = partEnd(index, '斗2');
+  const lo = d2End != null ? d2End : PART_START.斗2;
+  return key > lo && key <= d3End;
+}
 /** 剧情归哪一部管（= 当前部）：先按部起点落到日历上的部；过了这一部正篇的结尾，就归下一部（下一部的前史）。
- *  若明确在《唐门英雄传》支线（或从神界传说在神界时层延续下来），在英雄传尾声前都保持为“英雄”，之后并入“斗4”。 */
+ *  若明确在《唐门英雄传》支线（或从神界传说在神界时层延续下来），在英雄传尾声前都保持为“英雄”，之后并入“斗4”；
+ *  若明确在《龙王传说》凡间线（含 16346–22625 年与神界传说重叠的凡间前史）且未入神界时层，在斗3 终局前保持为“斗3”。 */
 function contentPart(index, key, hint) {
   if (!isNum(key)) return null;
   if (wantsHeroTrack(index, hint) && inHeroSpan(index, key, explicitHeroTrack(index, hint))) return '英雄';
+  if (explicitDou3Track(index, hint) && inDou3MortalSpan(index, key)) return '斗3';
   const p = partOf(key);
   if (!p) return null;
   const end = partEnd(index, p);
@@ -196,7 +222,9 @@ function locateAct(index, key, prev, hint, opts) {
   if (!index || !isNum(key)) return { ...EMPTY_LOC };
   const explicitHero = explicitHeroTrack(index, hint) || explicitHeroTrack(index, prev);
   const useHero = explicitHero || wantsHeroTrack(index, hint) || wantsHeroTrack(index, prev);
-  const part = useHero && inHeroSpan(index, key, explicitHero) ? '英雄' : partOf(key);
+  const hintBlocksDou3 = hint === '神界' || hint === '英雄' || (isObj(hint) && (hint.时层 === '神界' || (hint.当前部 && hint.当前部 !== '斗3')));
+  const useDou3 = !useHero && !hintBlocksDou3 && (explicitDou3Track(index, hint) || explicitDou3Track(index, prev)) && inDou3MortalSpan(index, key);
+  const part = useHero && inHeroSpan(index, key, explicitHero) ? '英雄' : useDou3 ? '斗3' : partOf(key);
   const books = index.部 || [];
   const book = books.find((b) => b.名 === part);
   const heroBook = books.find((b) => b.名 === '英雄');
@@ -2059,6 +2087,7 @@ const SECT_LIMIT = Object.freeze({
   传承武魂: 6, 功法: 12, 镇宗之宝: 8, 祖训: 8, 物资: 30, 血脉: 5, 换代: 10, 结算月: 1200, 提醒: 12,
 });
 const SECT_FORMS = Object.freeze(['宗门', '家族', '门派', '学院', '兽族']);
+const SECT_RANKS = Object.freeze(['宗主', '长老', '核心弟子', '弟子']);
 const SECT_ORIGINS = Object.freeze(['白手起家', '继承家族', '原作宗门', '正文立宗']);
 const SECT_PHASES = Object.freeze(['草创', '兴起', '鼎盛', '守成', '衰落', '中兴', '覆灭']);
 const PHASE_STEP = Object.freeze({ 草创: ['兴起'], 兴起: ['鼎盛', '衰落'], 鼎盛: ['守成', '衰落'], 守成: ['鼎盛', '衰落'], 衰落: ['中兴', '守成'], 中兴: ['鼎盛', '守成', '衰落'], 覆灭: ['草创'] });
@@ -2087,7 +2116,7 @@ const REPAIR_RATE = 0.4;
 // 宗门传承每月的底蕴积累（本卡规则）：传承武魂每种 2、功法每部 1、镇宗之宝每件 1（神器 3）
 const HEIR_ACCRUE = Object.freeze({ 武魂: 2, 功法: 1, 宝: 1, 神器: 3 });
 // 驻地在没有凡间货币的地方：公库直接按宗门币值记（§1.5）
-const DIVINE_SEAT = /神界|异界|上界|神域|神国|神殿|神山|神宫/u;
+const DIVINE_SEAT = /神界|异界|上界|神域|神国|神殿|神山|神宫|大神圈|黑暗之星|定神阵|琴城/u;
 
 // 本轮解析时脚本改过、要告诉 AI 的事：finishRoot 开头清空，更新结束事件里由 guardSect 收进 脚本提醒
 const SBC_NOTES = [];
@@ -2122,18 +2151,29 @@ function rankOfScore(score) {
 }
 const rankRow = (name) => SBC.位阶.find((r) => r.名 === name) || null;
 
-// ───────── 宗门的钱（§1.5）─────────
-// 记账按驻地所在的部：驻地在神界、异界的按宗门币值；在斗罗大陆的按外界日期落在哪一部（神界部、英雄部的日期仍按凡间算）
-function sectCoinPart(s, today) {
-  if (s && typeof s.驻地 === 'string' && DIVINE_SEAT.test(s.驻地)) return '神域';
+// ───────── 宗门的钱（§1.5，ADR 0026）─────────
+// 记账按驻地与权威当前部：驻地在神界/大神圈等无凡间货币地的按宗门币值；在斗罗大陆的优先认 时空.当前部（前史与正篇同部同币），无当前部或身在神界/英雄部遥控凡间宗门时按上一部正篇结束日落档
+const MORTAL_PARTS = new Set(['斗1', '斗2', '斗3', '斗4']);
+function mortalPartByDate(today) {
   if (!isNum(today)) return '斗1';
-  if (today >= PART_START.斗4) return '斗4';
-  if (today >= PART_START.斗3) return '斗3';
-  if (today >= PART_START.斗2) return '斗2';
+  const idx = typeof ACT_INDEX !== 'undefined' ? ACT_INDEX : null;
+  const d3End = (idx && typeof partEnd === 'function' && partEnd(idx, '斗3')) || 226581009;
+  if (today > d3End) return '斗4';
+  const d2End = (idx && typeof partEnd === 'function' && partEnd(idx, '斗2')) || 126440710;
+  if (today > d2End) return '斗3';
+  const d1End = (idx && typeof partEnd === 'function' && partEnd(idx, '斗1')) || 26650620;
+  if (today > d1End) return '斗2';
   return '斗1';
 }
-// 宗门所在的“部”（查设施、产业的部别用）：神域按神界
-const sectContentPart = (cp) => (cp === '神域' ? '神界' : cp);
+function sectCoinPart(s, today, partHint) {
+  const sect = s && isObj(s.宗门) ? s.宗门 : s;
+  if (sect && typeof sect.驻地 === 'string' && DIVINE_SEAT.test(sect.驻地)) return '神域';
+  const curPart = partHint || (s && isObj(s.时空) && s.时空.当前部) || null;
+  if (curPart && MORTAL_PARTS.has(curPart)) return curPart;
+  return mortalPartByDate(today);
+}
+// 宗门所在的“部”（查设施、产业的部别用）：神域驻地支持神界与英雄部
+const sectContentPart = (cp, partHint) => (cp === '神域' ? (partHint === '英雄' ? '英雄' : '神界') : cp);
 function coinBook(cp) {
   if (cp === '神域') return { 币: '宗门币值', 率: 1 };
   const t = SBC.币值[cp] || { 金魂币: 1 };
@@ -2177,6 +2217,23 @@ function vaultAdd(money, cp, value) {
   if (own >= 0) return { ...m, [币]: own };
   // 记账币种不够：其余币种全部折成记账币种
   return { [币]: Math.max(0, Math.round(total * 率)) };
+}
+// 真实跨部（或驻地迁入/迁出神域）时：公库按旧部宗门币值 100% 保值折算进新部币种，防止跨代首日存款被清零
+function syncCrossPartVault(P, S, cpFrom, cpTo, log) {
+  if (!P || !S || !cpFrom || !cpTo || cpFrom === cpTo) return false;
+  if (SOUL_PARTS.has(cpFrom) && SOUL_PARTS.has(cpTo)) return false;
+  const oldMoney = isObj(P.公库 && P.公库.钱) ? P.公库.钱 : null;
+  const oldVal = vaultValue(oldMoney, cpFrom);
+  if (!(oldVal > 0)) return false;
+  const curMoney = isObj(S.公库 && S.公库.钱) ? S.公库.钱 : {};
+  const curVal = vaultValue(curMoney, cpTo);
+  const sameFed = (cpFrom === '斗3' && cpTo === '斗4' && (curMoney.联邦币 || 0) === (oldMoney.联邦币 || 0) && !(curMoney.斗罗币 > 0) && !(curMoney.龙马币 > 0))
+    || (cpFrom === '斗4' && cpTo === '斗3' && (curMoney.联邦币 || 0) === (oldMoney.联邦币 || 0) && !(curMoney.星罗币 > 0) && !(curMoney.斗灵币 > 0));
+  if (curVal > 0 && !sameFed) return false;
+  S.公库 = isObj(S.公库) ? S.公库 : { 钱: {}, 物资: {} };
+  S.公库.钱 = vaultAdd({}, cpTo, oldVal) || normVault({}, cpTo);
+  if (Array.isArray(log)) log.push(`宗门公库跨代保值折算（${cpFrom} → ${cpTo}）：${Math.round(oldVal * 100) / 100} 宗门币值`);
+  return true;
 }
 // 份例划进主角钱包（主角所在部的币种）
 function walletAddValue(wallet, part, value) {
@@ -2454,11 +2511,12 @@ function guardGodSoul(p, who) {
 }
 
 // ───────── 宗门派生（无状态，§1、§9）─────────
-const postKey = (post) => {
-  const s = String(post || '');
-  if (/宗主|族长|首领|族王|王$|院长|掌门|家主|盟主/u.test(s) && !/少|副/u.test(s)) return '宗主';
-  if (/长老|护法|老祖|供奉|太上|副/u.test(s)) return '长老';
-  if (/少|核心|嫡|传人|圣子|圣女|亲传/u.test(s)) return '核心弟子';
+const postKey = (post, explicitRank) => {
+  if (explicitRank && SECT_RANKS.includes(explicitRank)) return explicitRank;
+  const s = String(post || '').trim();
+  if (/宗主|族长|首领|族王|王$|皇$|帝$|院长|掌门|家主|家督|盟主|教皇|教主|门主|庄主|谷主|阁主|殿主|峰主|岛主|城主|帮主|堂主|寨主|馆主|府主|宫主|楼主|塔主|大祭司|剑首|魁首|龙头|总瓢把子/u.test(s) && !/少|副/u.test(s)) return '宗主';
+  if (/长老|护法|老祖|供奉|太上|副|客卿|执事|祭司|首座|院首|先生|导师|宿老/u.test(s) && !/少/u.test(s)) return '长老';
+  if (/少|核心|嫡|传人|圣子|圣女|神子|神女|世子|少主|储君|大小姐|大公子|亲传|真传|首徒|大师兄|大师姐/u.test(s)) return '核心弟子';
   return '弟子';
 };
 function heirAccrue(s) {
@@ -2549,7 +2607,8 @@ function compressAncestors(rec) {
 function finishSect(s, r, part, today) {
   if (!isObj(s)) return null;
   if (!s.名称) return null;
-  const cp = sectCoinPart(s, today), book = coinBook(cp);
+  const effPart = part || (r && r.时空 && r.时空.当前部) || null;
+  const cp = sectCoinPart(s, today, effPart), book = coinBook(cp);
   s.设施 = takeN(s.设施, SECT_LIMIT.设施);
   s.产业 = takeN(s.产业, SECT_LIMIT.产业);
   s.工程 = (s.工程 || []).slice(0, SECT_LIMIT.工程);
@@ -2596,7 +2655,7 @@ function finishSect(s, r, part, today) {
   s.实力 = sectPower(s, r && r.主角, flow0, cp);
   s.位阶 = rankOfScore(s.实力.总分).名;
   const row = rankRow(s.位阶);
-  const stipend = far ? 0 : ((row && row.份例) || {})[postKey(s.主角职位)] || 0;
+  const stipend = far ? 0 : ((row && row.份例) || {})[postKey(s.主角职位, s.主角权位)] || 0;
   const flow = sectFlow(s, stipend);
   const unit = (v) => ({ [book.币]: Math.round(v * book.率 * 100) / 100 });
   s.收支 = { 月入: unit(flow.入), 月支: unit(flow.支), 净: unit(flow.净), 上次结算: s.收支.上次结算 || null, 欠费: s.收支.欠费 || 0 };
@@ -2687,7 +2746,7 @@ function projectTemplate(w) {
   return null;
 }
 // 新开的工程：照表校验部别、适用、前置与等级，填工期与花费
-function admitProject(S, w, cp) {
+function admitProject(S, w, cp, partHint) {
   const t = projectTemplate(w);
   const isInd = t ? !!sbcInd(w.模板) : !!(S.产业 && S.产业[w.对象]);
   const bag = isInd ? S.产业 : S.设施;
@@ -2697,7 +2756,7 @@ function admitProject(S, w, cp) {
   w.目标等级 = w.种类 === '新建' ? 1 : w.种类 === '升级' ? cur.等级 + 1 : cur.等级;
   if (w.种类 === '修复' && cur.状态 !== '损毁' && cur.状态 !== '被占' && cur.状态 !== '停业') return `「${w.对象}」没有损毁，不用修复`;
   if (!t) return null;
-  const P = sectContentPart(cp);
+  const P = sectContentPart(cp, partHint);
   if (Array.isArray(t.部) && !t.部.includes(P)) return `「${w.模板}」在${P}建不了（只在${t.部.join('、')}）`;
   if (Array.isArray(t.适用) && !t.适用.includes(S.组织形式)) return `「${w.模板}」不适用于${S.组织形式}`;
   if (w.目标等级 > (t.最高等级 || 9)) return `「${w.对象}」已到最高 ${t.最高等级} 级`;
@@ -2738,13 +2797,13 @@ function settleMonths(S, root, today, tips, log) {
   if (n <= 0) return;
   if (n > SECT_LIMIT.结算月) { tips.push(`这一轮跨过 ${n} 个月，宗门只按 ${SECT_LIMIT.结算月} 个月结账。`); n = SECT_LIMIT.结算月; }
   const part = root.时空 && root.时空.当前部;
-  const cp = sectCoinPart(S, today);
+  const cp = sectCoinPart(S, today, part);
   let paid = 0, owedMonths = 0, accrued = 0, stipendTotal = 0;
   const far = part === '神界' || part === '英雄';
   for (let i = 0; i < n; i += 1) {
     finishSect(S, root, part, today);
     const row = rankRow(S.位阶);
-    const stipend = far ? 0 : ((row && row.份例) || {})[postKey(S.主角职位)] || 0;
+    const stipend = far ? 0 : ((row && row.份例) || {})[postKey(S.主角职位, S.主角权位)] || 0;
     let flow = sectFlow(S, stipend);
     let money = vaultAdd(S.公库.钱, cp, flow.净);
     if (money == null) {
@@ -2795,10 +2854,12 @@ function guardMembers(P, S, root, today, tips, rand) {
     tips.push(`新生门人${n}的遗传建议：武魂 ${g.武魂}；血脉 ${bl}。照写进门人行，或在备注写明改写理由。`);
   }
 }
-// 主角、在场 NPC 的血脉单轮把关（§2.4、§9）
-function guardBloods(prevMap, nextMap, who, skip, log) {
-  if (!isObj(nextMap)) return;
+// 主角、在场 NPC 的血脉单轮把关（§2.4、§9，ADR 0026）：常规浓度 +15（跳时 +25）、觉醒层 +1（跳时 +2）；写明血脉事由时浓度 +60、觉醒层 +3 并允许源位晋升
+function guardBloods(prevMap, nextMap, who, skip, log, reason) {
+  if (!isObj(nextMap)) return false;
   const pm = isObj(prevMap) ? prevMap : {};
+  const hasReason = typeof reason === 'string' && reason.trim().length > 0;
+  let changed = false;
   for (const [n, b] of Object.entries(nextMap)) {
     const o = pm[n];
     if (o) {
@@ -2806,23 +2867,50 @@ function guardBloods(prevMap, nextMap, who, skip, log) {
         const up = srcNo(o.源位) - srcNo(b.源位);
         const anc = b.来源 === '返祖' && up === 1 && (o.浓度 || 0) >= 90;
         const gift = b.来源 === '神赐' && o.来源 !== '神赐';
-        if (!anc && !gift) { b.源位 = o.源位; log.push(`${who}·${n}：源位只在返祖、变异、融合、神赐那一轮能改，还原`); }
+        const major = hasReason && up > 0;
+        if (!anc && !gift && !major) {
+          const badSrc = b.源位;
+          b.源位 = o.源位;
+          changed = true;
+          log.push(`${who}·${n}：源位只在返祖、变异、融合、神赐或写明血脉事由那一轮能改，还原`);
+          sbcNote(`${who}·${n}的源位写成了「${badSrc}」，但未满足返祖/神赐条件且未写血脉事由，已还原为「${o.源位}」。`);
+        }
       }
-      const ancNow = b.来源 === '返祖' && b.源位 !== o.源位;
-      if (ancNow) b.浓度 = 55;
-      else {
-        const cap = skip ? 10 : 5;
-        if ((b.浓度 || 0) > (o.浓度 || 0) + cap) { b.浓度 = (o.浓度 || 0) + cap; log.push(`${who}·${n}：浓度单轮最多 +${cap}`); }
+      const ancNow = b.来源 === '返祖' && b.源位 !== o.源位 && (!hasReason || (b.浓度 || 0) <= 55);
+      if (ancNow) {
+        if (b.浓度 !== 55) { b.浓度 = 55; changed = true; }
+      } else {
+        const cap = hasReason ? 60 : (skip ? 25 : 15);
+        const lim = Math.min(100, (o.浓度 || 0) + cap);
+        if ((b.浓度 || 0) > lim) {
+          const wanted = b.浓度;
+          b.浓度 = lim;
+          changed = true;
+          log.push(`${who}·${n}：浓度单轮最多 +${cap}`);
+          sbcNote(`${who}·${n}血脉浓度由 ${wanted} 钳制为 ${lim}（${hasReason ? '写明血脉事由单轮最多 +60' : `常规单轮最多 +${cap}；吸收龙神之心、神核本源等重大机缘请同轮写血脉事由`}）。`);
+        }
       }
-      if ((b.觉醒层 || 0) < (o.觉醒层 || 0)) { b.觉醒层 = o.觉醒层; log.push(`${who}·${n}：觉醒层只升不降，还原`); }
-      else if ((b.觉醒层 || 0) > (o.觉醒层 || 0) + 1) { b.觉醒层 = (o.觉醒层 || 0) + 1; log.push(`${who}·${n}：觉醒层单轮最多 +1`); }
+      const wakeStepCap = hasReason ? 3 : (skip ? 2 : 1);
+      if ((b.觉醒层 || 0) < (o.觉醒层 || 0)) {
+        const wantedW = b.觉醒层;
+        b.觉醒层 = o.觉醒层;
+        changed = true;
+        log.push(`${who}·${n}：觉醒层只升不降，还原`);
+        sbcNote(`${who}·${n}血脉觉醒层只升不降（写成了 ${wantedW}），已还原为 ${o.觉醒层 || 0}。`);
+      } else if ((b.觉醒层 || 0) > (o.觉醒层 || 0) + wakeStepCap) {
+        const wantedW = b.觉醒层;
+        b.觉醒层 = (o.觉醒层 || 0) + wakeStepCap;
+        changed = true;
+        log.push(`${who}·${n}：觉醒层单轮最多 +${wakeStepCap}`);
+        sbcNote(`${who}·${n}血脉觉醒层由 ${wantedW} 钳制为 ${b.觉醒层}（${hasReason ? '写明血脉事由单轮最多 +3' : `常规单轮最多 +${wakeStepCap}，重大机缘连破封印请同轮写血脉事由`}）。`);
+      }
       continue;
     }
     // 新加的：变异不高过原血脉一个源位以上；融合要同系或配成一对
     const from = Array.isArray(b.变自) ? b.变自 : [];
     if (b.来源 === '变异' && from[0] && pm[from[0]]) {
       const lim = Math.max(0, srcNo(pm[from[0]].源位) - 1);
-      if (srcNo(b.源位) < lim) { b.源位 = BLOOD_SOURCES[lim]; log.push(`${who}·${n}：变异最多比原血脉高一个源位`); }
+      if (srcNo(b.源位) < lim) { b.源位 = BLOOD_SOURCES[lim]; changed = true; log.push(`${who}·${n}：变异最多比原血脉高一个源位`); }
     }
     if (b.来源 === '融合' && from.length === 2) {
       const [x, y] = from;
@@ -2831,6 +2919,7 @@ function guardBloods(prevMap, nextMap, who, skip, log) {
       if (!(sx && sx === sy) && !pair) {
         delete nextMap[n];
         for (const k of [x, y]) if (pm[k] && !nextMap[k]) nextMap[k] = sbcClone(pm[k]);
+        changed = true;
         log.push(`${who}·${n}：${x}与${y}不同血系、也不在可融合名单里，融合不成立，还原`);
         continue;
       }
@@ -2838,6 +2927,7 @@ function guardBloods(prevMap, nextMap, who, skip, log) {
       if (m) b.血系 = m.系名;
     }
   }
+  return changed;
 }
 /** 主体：prev、next 为更新前后的 stat_data；直接改 next。返回 { log, tips }。rand 只给测试用。
  * opts.heir：这一次是换代页写的（斗罗宗门血脉脚本挂的一次性通行），不按“AI 这一轮能改多少”去比：
@@ -2852,12 +2942,21 @@ function guardSect(prev, next, rand = Math.random, opts = {}) {
   const before = sbcFull(prev && prev.时空 && prev.时空.外界日期);
   const skip = isNum(today) && isNum(before) && dayNo(today) - dayNo(before) >= 30;
   const part = next.时空 && next.时空.当前部;
+  const prevPart = prev && prev.时空 && prev.时空.当前部;
   const P = prev && isObj(prev.宗门) && prev.宗门.名称 ? prev.宗门 : null;
   if (P && !(isObj(next.宗门) && next.宗门.名称)) { next.宗门 = sbcClone(P); log.push('宗门不能删除，已还原'); }
   const S = isObj(next.宗门) && next.宗门.名称 ? next.宗门 : null;
   if (S) {
-    const cp = sectCoinPart(S, today);
+    const cp = sectCoinPart(S, today, part);
+    if (P && !heir) {
+      const cpFrom = sectCoinPart(P, before, prevPart);
+      if (cpFrom !== cp) syncCrossPartVault(P, S, cpFrom, cp, log);
+    }
     if (P && !relax) {
+      if (S.主角权位 != null) {
+        if (S.主角职位 !== P.主角职位 && S.主角权位 === P.主角权位) S.主角权位 = postKey(S.主角职位);
+        else if (next.主角 && next.主角.姓名 && S.宗主 === next.主角.姓名 && P.宗主 !== S.宗主) S.主角权位 = '宗主';
+      }
       for (const k of ['组织形式', '来源', '原作宗门', '立宗日期']) if (P[k] != null && S[k] !== P[k]) { S[k] = P[k]; log.push(`宗门.${k} 建立后锁定，还原`); }
       if (S.兴衰 !== P.兴衰 && S.兴衰 !== '覆灭' && !(PHASE_STEP[P.兴衰] || []).includes(S.兴衰)) {
         log.push(`兴衰只能沿表走一格：${P.兴衰} → ${S.兴衰} 不成立，还原`); S.兴衰 = P.兴衰;
@@ -2894,7 +2993,7 @@ function guardSect(prev, next, rand = Math.random, opts = {}) {
           continue;
         }
         if (!w.开工 || dateKey(w.开工) == null) w.开工 = isNum(today) ? fmtDate(today) : w.开工;
-        const why = admitProject(S, w, cp);
+        const why = admitProject(S, w, cp, part);
         if (why) { tips.push(`工程「${w.名称 || w.对象}」不收：${why}。`); continue; }
         const m = vaultAdd(S.公库.钱, cp, -(w.花费 || 0));
         if (m == null) { w.状态 = '停工'; w.已付 = false; tips.push(`工程「${w.名称}」要花 ${w.花费} 宗门币值，公库不够，先停工；钱够了改回在建再开。`); }
@@ -2948,11 +3047,19 @@ function guardSect(prev, next, rand = Math.random, opts = {}) {
     }
   }
   // 血脉
-  if (next.主角 && !relax) guardBloods(prev && prev.主角 && prev.主角.血脉, next.主角.血脉, next.主角.姓名 || '主角', skip, log);
-  if (!externalRepair) {
-    for (const [n, p] of entriesOf(next.人物)) {
+  let bloodChanged = false;
+  const cleanBloodReason = (v) => (typeof v === 'string' && !/^(?:无|没有|暂无|null|undefined|none|—|-)?$/iu.test(v.trim()) ? v.trim() : '');
+  const heroBloodReason = next.主角 ? cleanBloodReason(next.主角.血脉事由) : '';
+  if (next.主角) delete next.主角.血脉事由;
+  if (next.主角 && !relax) {
+    if (guardBloods(prev && prev.主角 && prev.主角.血脉, next.主角.血脉, next.主角.姓名 || '主角', skip, log, heroBloodReason)) bloodChanged = true;
+  }
+  for (const [n, p] of entriesOf(next.人物)) {
+    const npcReason = cleanBloodReason(p && p.血脉事由);
+    if (p) delete p.血脉事由;
+    if (!externalRepair) {
       const o = prev && prev.人物 && prev.人物[n];
-      if (o) guardBloods(o.血脉, p.血脉, n, skip, log);
+      if (o && guardBloods(o.血脉, p.血脉, n, skip, log, npcReason)) bloodChanged = true;
     }
   }
   if (next.主角) next.主角.血脉 = finishBloods(next.主角.血脉, next.主角.姓名);
@@ -2960,7 +3067,7 @@ function guardSect(prev, next, rand = Math.random, opts = {}) {
   const notes = [...SBC_NOTES, ...tips];
   SBC_NOTES.length = 0;
   next.脚本提醒 = [...new Set(notes)].slice(0, SECT_LIMIT.提醒).map((x) => x.slice(0, 160));
-  return log.length || tips.length ? { log, tips } : null;
+  return log.length || tips.length || bloodChanged ? { log, tips, bloodChanged } : null;
 }
 
 // ───────── 换代（§3）：兴衰档掷骰与折算 ─────────
@@ -2993,7 +3100,7 @@ function rollFate(weights, rand = Math.random) {
 }
 const fateRow = (name) => SBC.兴衰档.find((d) => d.名 === name) || null;
 /** 跨部换代：按兴衰档折算宗门（数字是保留比例；文字项按“降几级”“保留”粗略执行，其余交给 AI 在 <编年> 里补）。返回新宗门。 */
-function convertSect(S, fateName, nextPart, fromKey, startKey) {
+function convertSect(S, fateName, nextPart, fromKey, startKey, fromPart) {
   const d = fateRow(fateName);
   const s = sbcClone(S);
   if (!d) return s;
@@ -3001,8 +3108,8 @@ function convertSect(S, fateName, nextPart, fromKey, startKey) {
   const ratio = (k, def) => (isNum(f[k]) ? f[k] : def);
   s.兴衰 = d.相位;
   s.底蕴 = Math.round((s.底蕴 || 0) * ratio('底蕴', 0.5));
-  const cpTo = sectCoinPart(s, startKey);
-  const value = vaultValue(s.公库.钱, sectCoinPart(S, fromKey)) * ratio('公库', 0.2);
+  const cpTo = sectCoinPart(s, startKey, nextPart);
+  const value = vaultValue(s.公库.钱, sectCoinPart(S, fromKey, fromPart)) * ratio('公库', 0.2);
   s.公库 = { 钱: vaultAdd({}, cpTo, value) || normVault({}, cpTo), 物资: {} };
   const drop = (txt) => { const m = String(txt || '').match(/减\s*(\d)/u); return m ? Number(m[1]) : 1; };
   const fit = (t) => !t || !Array.isArray(t.部) || t.部.includes(nextPart);
@@ -3194,12 +3301,14 @@ const XL = Object.freeze({
   // 凝成的魂核：0、1、2、3 颗及以上（§27.5）；开裂、受损、封印、还在凝的不算
   魂核: Object.freeze([1, 1.25, 1.6, 2]),
   最近: 5,
+  蓄积上限: 200, // 卡在 10/20/…/90 级魂环瓶颈期间最多积蓄 200 点（2 级），防无限积蓄爆升（ADR 0026）
   同日上限: 16, // 同一天、前后两轮有一轮没写外界时刻：一人一轮最多记 16 小时
   每天上限: 20,
   估算小时: 5, // “每天常规修炼几小时”里的几小时
 });
 const XL_ACTS = Object.keys(XL.课目);
 const XL_ENVS = Object.keys(XL.环境);
+const XL_RING_CAP = Object.freeze([423, 764, 1760, 5000, 12000, 20000, 50000, 65000, 100000]);
 
 // ───────── 人物 ─────────
 const xlSouls = (p) => Object.values((p && p.武魂) || {}).filter((w) => w && w.形态 !== '血脉');
@@ -3211,6 +3320,40 @@ const xlRings = (p) => xlSouls(p).map((w) => (Array.isArray(w.魂环) ? w.魂环
 const xlRingTotal = (p) => xlRings(p).reduce((a, b) => a + b, 0);
 // 魂环门槛：环数最多的武魂的环数 + 1，再乘 10（同主线规则的瓶颈）
 const xlCeiling = (p) => Math.min(99, 10 * (1 + Math.max(0, ...xlRings(p))));
+// 单枚新增非神级魂环自带的能量升幅：常规适龄 +1；越限(>=1.5×常规上限)/神赐/超限/考核高配/十万年 +2；凶兽/二十万年+/万年+献祭/百万年 +3
+function xlRingEnergyGain(r, idx) {
+  if (!isObj(r) || r.神级) return 0;
+  const y = isNum(r.年限) ? r.年限 : null;
+  const src = String(r.来源 || '').trim();
+  if (r.凶兽 === true || (y != null && y >= 200000) || (/献祭/u.test(src) && y != null && y >= 10000)) return 3;
+  const std = XL_RING_CAP[Math.min(Math.max(0, idx | 0), XL_RING_CAP.length - 1)];
+  if ((y != null && (y >= 100000 || y >= 1.5 * std))
+    || /超限|神赐|献祭/u.test(src)
+    || (/考核/u.test(src) && y != null && y > std)) return 2;
+  return 1;
+}
+// 提取本轮各非血脉武魂新吸收的非神级魂环列表（最小化 before 桩未带 武魂 对象时返回 [] 保持向后兼容）
+function xlAddedRings(o, p) {
+  if (!isObj(o) || !isObj(o.武魂) || !isObj(p) || !isObj(p.武魂)) return [];
+  const out = [];
+  for (const [wn, nw] of entriesOf(p.武魂)) {
+    if (!nw || nw.形态 === '血脉') continue;
+    const ow = o.武魂[wn];
+    const oldPlain = ow && Array.isArray(ow.魂环) ? ow.魂环.filter((r) => r && !r.神级).length : 0;
+    const newList = Array.isArray(nw.魂环) ? nw.魂环.filter((r) => r && !r.神级) : [];
+    for (let idx = oldPlain; idx < newList.length; idx += 1) out.push({ 武魂: wn, ring: newList[idx], idx });
+  }
+  return out;
+}
+// 吸环同轮是否还包含独立于吸环/魂灵/献祭/神赐环本身之外的重大机缘（如仙草、神考奖励魂力、传承灌顶等）
+function xlHasExtraMiracle(reason) {
+  if (!reason) return false;
+  const stripped = String(reason)
+    .replace(/(?:越限|超限)?(?:吸收|融合|猎杀|获取|凝聚|突破|晋升|获得|契约|赋予|赐予)[^，,；;。＋+和与并及]*(?:魂环|魂灵|瓶颈|魂师|大魂师|魂尊|魂宗|魂王|魂帝|魂圣|魂斗罗|封号斗罗)/gu, '')
+    .replace(/(?:神赐|献祭|凶兽|十万年|百万年|万年|千年|百年|十年|第[一二三四五六七八九1-9])(?:魂环|魂灵)/gu, '')
+    .replace(/(?:蓄积|厚积薄发|积蓄|瓶颈|突破|兑现|连升|魂力激荡)/gu, '');
+  return /仙草|仙品|奇珍|灵药|神丹|仙丹|丹药|魂骨|魂核|神考|海神.*考|考核奖励(?:魂力|修为|等级)|奖励.*(?:魂力|等级)|灌顶|传承|顿悟|赐福|生命之水|黄金古树|龙神|神核|奇茸|玄冰草|杏娇疏|郁金香|断肠红|秋水露|玉肌骨/u.test(stripped);
+}
 function xlTalent(p) {
   const x = p.先天魂力;
   if (!isNum(x)) return 1;
@@ -3296,10 +3439,10 @@ function xlFacility(state, key, p, level, name) {
   const tpl = f.模板 || name, rank = f.等级;
   if (!Number.isInteger(rank) || rank < 1 || rank > 5) return { rate: 1, why: `设施「${name}」等级不在 1–5` };
   if (tpl === '仙草药园') return rank === 5 ? { rate: 1.3 } : { rate: 1, why: '仙草药园 5 级才加修炼' };
-  const member = key === '主角' ? { 职位: S.主角职位 } : (S.门人 && S.门人[key]) || Object.values(S.门人 || {}).find((m) => m && m.档案 === key);
+  const member = key === '主角' ? { 职位: S.主角职位, 权位: S.主角权位 } : (S.门人 && S.门人[key]) || Object.values(S.门人 || {}).find((m) => m && m.档案 === key);
   if (!member || ['叛出', '陨落'].includes(member.状态)) return { rate: 1, why: `${key}不是在册门人` };
   if (tpl === '长老静修峰') {
-    if (!/长老/u.test(member.职位 || '')) return { rate: 1, why: '长老静修峰只给长老用' };
+    if (!/长老/u.test(member.职位 || '') && member.权位 !== '长老') return { rate: 1, why: '长老静修峰只给长老用' };
     if (rank === 1 && level >= 70) return { rate: 1.15 };
     return rank === 2 && level >= 80 ? { rate: 1.25 } : { rate: 1, why: '长老静修峰的等级门槛没到' };
   }
@@ -3323,15 +3466,16 @@ const xl4 = (n) => Math.round((n + Number.EPSILON) * 1e4) / 1e4;
 function xlBook(raw) {
   const b = isObj(raw) ? raw : {};
   return {
-    点数: isNum(b.点数) && b.点数 > 0 ? b.点数 : 0,
+    点数: isNum(b.点数) && b.点数 > 0 ? Math.min(b.点数, XL.蓄积上限) : 0,
     累计分钟: isNum(b.累计分钟) && b.累计分钟 > 0 ? Math.round(b.累计分钟) : 0,
     自动分钟: isNum(b.自动分钟) && b.自动分钟 > 0 ? Math.round(b.自动分钟) : 0,
     回气零头: isNum(b.回气零头) ? clampN(b.回气零头, 0, 0.999) : 0,
     最近: Array.isArray(b.最近) ? b.最近.filter(isObj).slice(0, XL.最近) : [],
   };
 }
-// 点数按新门槛逐级兑现；到门槛就停，余下的就是蓄积
+// 点数按新门槛逐级兑现；到门槛就停，余下的就是蓄积（瓶颈期最多蓄积 200 点 = 2 级）
 function xlCash(book, level, cap) {
+  if (book.点数 > XL.蓄积上限) book.点数 = XL.蓄积上限;
   const room = Math.max(0, cap - level);
   const n = Math.min(room, Math.floor((book.点数 + 1e-9) / 100));
   book.点数 = Math.max(0, book.点数 - n * 100);
@@ -3346,9 +3490,18 @@ function xlGain(book, p, level, mins, weight, cap) {
     const rate = (xlBase(level) * mult * (typeof weight === 'function' ? weight(level) : weight)) / 60;
     if (!(rate > 0)) break;
     const blocked = level >= cap;
-    const used = blocked ? left : Math.min(left, (100 - book.点数) / rate);
+    if (blocked) {
+      const roomPts = Math.max(0, XL.蓄积上限 - book.点数);
+      if (roomPts <= 1e-9) { book.点数 = Math.min(book.点数, XL.蓄积上限); break; }
+      const used = Math.min(left, roomPts / rate);
+      book.点数 = Math.min(XL.蓄积上限, book.点数 + used * rate);
+      added += used * rate;
+      left -= used;
+      break;
+    }
+    const used = Math.min(left, (100 - book.点数) / rate);
     book.点数 += used * rate; added += used * rate; left -= used;
-    if (!blocked && book.点数 >= 100 - 1e-9) { book.点数 = Math.max(0, book.点数 - 100); level += 1; } else break;
+    if (book.点数 >= 100 - 1e-9) { book.点数 = Math.max(0, book.点数 - 100); level += 1; } else break;
   }
   return { level, added };
 }
@@ -3520,9 +3673,27 @@ function settleTraining(prev, next, opts = {}) {
     const L0 = o && isNum(o.魂力等级) ? o.魂力等级 : null, La = p.魂力等级;
     let level = La, touched = hadBook || hero, resetFrom = null;
     const capNow = xlCeiling(p);
-    const ringsUp = !!o && xlRingTotal(p) > xlRingTotal(o);
-    // 1 事件改等级
-    if (L0 != null && La !== L0) {
+    const addedRings = xlAddedRings(o, p);
+    const ringsUp = addedRings.length > 0;
+    // 1 事件改等级 / 吸收魂环确定性分档结算（ADR 0026：根除 AI 报级与蓄积兑现双算）
+    if (L0 != null && ringsUp && !externalRepair && (guard || La === L0)) {
+      const ringGain = addedRings.reduce((sum, x) => sum + xlRingEnergyGain(x.ring, x.idx), 0);
+      const afterRing = Math.min(capNow, L0 + ringGain);
+      const detLevel = xlCash(book, afterRing, capNow);
+      const cashed = detLevel - afterRing;
+      const extraMiracle = guard && xlHasExtraMiracle(reason);
+      if (extraMiracle && La > detLevel) {
+        level = Math.min(capNow, La);
+        xlLog(book, { 日期: today, 类型: '事件', 小时: null, 点数: null, 说明: `${L0}→${level} 级：吸收魂环 +${afterRing - L0}${cashed > 0 ? `、蓄积 +${cashed}` : ''}，并${reason}` });
+      } else {
+        level = detLevel;
+        xlLog(book, { 日期: today, 类型: '事件', 小时: null, 点数: null, 说明: `${L0}→${level} 级：吸收魂环 +${afterRing - L0} 级${cashed > 0 ? `，蓄积兑现 +${cashed} 级` : ''}` });
+        if (guard && La !== L0 && La !== level) {
+          notes.push(`${who}本轮吸收魂环的魂力等级已由脚本按魂环品质（+${afterRing - L0} 级）与瓶颈蓄积（+${cashed} 级）确定性结算为 ${level} 级（AI 写了 ${La} 级已校准，后续正文按 ${level} 级衔接）。`);
+        }
+      }
+      touched = true;
+    } else if (L0 != null && La !== L0) {
       if (La > L0 && guard && !externalRepair && !reason && !ringsUp) {
         level = L0;
         resetFrom = La;
@@ -3531,11 +3702,6 @@ function settleTraining(prev, next, opts = {}) {
         xlLog(book, { 日期: today, 类型: '事件', 小时: null, 点数: null, 说明: `${L0}→${La} 级：${reason || (externalRepair ? '外部修档' : ringsUp ? '吸收魂环' : La < L0 ? '等级下降' : '照正文')}` });
         touched = true;
       }
-    } else if (L0 != null && ringsUp && La === L0 && L0 === xlCeiling(o) && capNow > L0) {
-      // 卡在门槛的人吸了新环、AI 没写等级：照原作补突破的一级，蓄积随后按新门槛兑现
-      level = L0 + 1;
-      xlLog(book, { 日期: today, 类型: '事件', 小时: null, 点数: null, 说明: `${L0}→${level} 级：吸收魂环突破` });
-      touched = true;
     }
     // 2 课单
     const env = xlEnv(p), envF = XL.环境[env];
@@ -3713,6 +3879,7 @@ const ALIAS = Object.freeze({
   词条来源: { 初始: '开局', 开局自带: '开局', 天生: '开局', 抽卡: '抽奖', 打卡: '签到', 任务奖励: '任务', 奇遇: '机缘' },
   // 宗门与血脉（宗门血脉成就/变量契约.md）
   组织形式: { 宗派: '宗门', 世家: '家族', 氏族: '家族', 家: '家族', 门: '门派', 帮派: '门派', 书院: '学院', 兽群: '兽族', 族群: '兽族' },
+  主角权位: { 掌舵: '宗主', 掌舵之主: '宗主', 首领: '宗主', 族长: '宗主', 掌门: '宗主', 长老供奉: '长老', 供奉: '长老', 少主: '核心弟子', 少主储君: '核心弟子', 继承人: '核心弟子', 亲传: '核心弟子', 门人: '弟子', 门人弟子: '弟子', 成员: '弟子' },
   宗门来源: { 白手: '白手起家', 自创: '白手起家', 继承: '继承家族', 家族: '继承家族', 原作: '原作宗门', 立宗: '正文立宗' },
   兴衰: { 初创: '草创', 新立: '草创', 崛起: '兴起', 上升: '兴起', 全盛: '鼎盛', 极盛: '鼎盛', 平稳: '守成', 稳定: '守成', 中落: '衰落', 没落: '衰落', 式微: '衰落', 复兴: '中兴', 重振: '中兴', 灭门: '覆灭', 覆亡: '覆灭' },
   设施状态: { 运转: '正常', 启用: '正常', 关闭: '停用', 停工: '停用', 毁坏: '损毁', 被毁: '损毁', 废墟: '损毁' },
@@ -3996,10 +4163,10 @@ function buildSchema(z) {
   });
   // 功法：AI 常把值写成字符串（"第二层""初学"）、写成名字数组、用 /功法/- 追加、或用“境界/层次”这类字段名。
   // 以前这些都被静默丢掉甚至清空整个功法表，这里统一转成 {类别, 熟练度, 层数}；熟练度是自由文字（境界名照存）
-  const ART_ALIAS = { 境界: '熟练度', 层次: '熟练度', 境: '熟练度', 程度: '熟练度', 层: '层数', 重数: '层数', 等级: '层数' };
+  const ART_ALIAS = { 境界: '熟练度', 层次: '熟练度', 境: '熟练度', 程度: '熟练度', 层: '层数', 重数: '层数', 等级: '层数', 说明: '简介', 描述: '简介', 介绍: '简介' };
   // 功法标签（修行簿，§27.3）：数值是脚本结算修炼用的；运转中 false 时整门的三项都不算
   const ArtTags = O({ 修炼速度加快: NN(0, 1000), 自动修炼: NN(0, 100), 回复魂力加快: NN(0, 1e6), 运转中: B(true) });
-  const Art = pre((v) => renameOver(v, ART_ALIAS), O({ 类别: S(), 熟练度: SN(), 层数: SN(), 效果: S().optional(), 功法标签: ArtTags.optional() }));
+  const Art = pre((v) => renameOver(v, ART_ALIAS), O({ 类别: S(), 熟练度: SN(), 层数: SN(), 简介: S().optional(), 效果: S().optional(), 功法标签: ArtTags.optional() }));
   const artOf = (v) => {
     if (typeof v === 'number' && Number.isFinite(v)) return { 层数: String(v) };
     if (typeof v !== 'string' || !v.trim()) return null;
@@ -4229,7 +4396,8 @@ function buildSchema(z) {
   }, { 魂力: '魂力等级', 等级: '魂力等级', 修为: '修为年限' });
   const Sect = ON({
     名称: Cut(12), 组织形式: E(SECT_FORMS, '宗门', ALIAS.组织形式), 来源: E(SECT_ORIGINS, '正文立宗', ALIAS.宗门来源), 原作宗门: SN(),
-    门风: Cut(40), 驻地: Cut(20), 立宗日期: SN(), 宗主: S(), 主角职位: Cut(10),
+    门风: S(), 驻地: Cut(20), 立宗日期: SN(), 宗主: S(), 主角职位: S(),
+    主角权位: pre((v) => (v == null || (typeof v === 'string' && (!v.trim() || NULL_WORD.test(v.trim()))) ? undefined : v), E(SECT_RANKS, '弟子', ALIAS.主角权位).optional()).catch(undefined),
     主角谱系: O({ 辈分: N(1, -999, 9999, true), 父: SN(), 母: SN(), 师: SN() }),
     兴衰: E(SECT_PHASES, '草创', ALIAS.兴衰),
     底蕴: N(0, 0, 99999, true), 声势: N(0, 0, 100, true), 人心: N(50, 0, 100, true), 实力: DV(), 位阶: DV(),
@@ -4287,6 +4455,7 @@ function buildSchema(z) {
     辅助职业: RN(0, 10),
     神途: Path,
     血脉: Bloods,
+    血脉事由: S().optional(),
     // 修行簿（§27.3）：修炼环境由 AI 写（没写按普通）；修行簿整份由脚本记，AI 只读；等级事由是事件改魂力等级时 AI 写的一句话，脚本收进修行簿后清掉
     修炼环境: E(XL_ENVS, '普通').optional(),
     修行簿: Book.optional(),
@@ -4809,6 +4978,13 @@ function crossPart(prev, next) {
   // 编号重排成 P1、P2……
   next.永久改写 = Object.fromEntries(Object.values(next.永久改写).map((m, i) => ['P' + (i + 1), m]));
   if (next.战斗) next.战斗 = { ...next.战斗, 交战中: false, 回合: 0, 对手: {}, 我方: [], 蓄势: 0, 战术: null, 裁决: null, 局势: null, 地点: null, 伤害口径: null };
+  if (prev && isObj(prev.宗门) && prev.宗门.名称 && isObj(next.宗门) && next.宗门.名称 && typeof syncCrossPartVault === 'function') {
+    const cpFrom = sectCoinPart(prev.宗门, before, from);
+    const cpTo = sectCoinPart(next.宗门, after, to);
+    if (cpFrom !== cpTo && syncCrossPartVault(prev.宗门, next.宗门, cpFrom, cpTo)) {
+      finishSect(next.宗门, next, to, after);
+    }
+  }
   return log;
 }
 
@@ -15186,61 +15362,89 @@ function DLGF_SHARED(GF, INFO, BRIDGE) {
   }
 
   function bindToneEditor(root, G, kit) {
+    let curG = G;
+    root._syncSharedG = (nextG) => { if (nextG) curG = nextG; };
+    const notifyStat = (stat, action, extra) => {
+      if (stat && stat.金手指) curG = stat.金手指;
+      if (typeof root._onStatUpdate === 'function') root._onStatUpdate(stat, { action, ...(extra || {}) });
+      try {
+        if (typeof CustomEvent === 'function' && root.dispatchEvent) {
+          root.dispatchEvent(new CustomEvent('dl-gf-stat', { detail: { action, stat, ...(extra || {}) } }));
+        }
+      } catch (_) { /* ignore */ }
+    };
+    if (root && root.classList && root.classList.contains('jp-in')) {
+      const kids = root.children ? root.children.length : 0;
+      const waitMs = still(kit) ? 0 : (560 + Math.max(0, kids - 1) * 60);
+      if (waitMs <= 0) root.classList.remove('jp-in');
+      else setTimeout(() => { if (root && root.classList) root.classList.remove('jp-in'); }, waitMs);
+    }
     const btn = root.querySelector('[data-tone-toggle]');
     const box = root.querySelector('[data-part="tone"]');
-    if (!btn || !box) return;
-    const isChat = G.类型 === '跨时代聊天群' || !!(INFO && INFO.口吻预设 === '群主机器人');
-    const presets = Array.isArray(INFO && INFO.口吻预设)
-      ? INFO.口吻预设
-      : ((BRIDGE && BRIDGE.tones && (isChat ? BRIDGE.tones.群主机器人 : BRIDGE.tones.系统)) || []);
-    let open = false;
-    function renderBox() {
-      if (!open) { box.hidden = true; box.replaceChildren(); return; }
-      const tone = G.口吻 || {};
-      box.hidden = false;
-      box.innerHTML = `<div class="jp-tone-in">
-        <div class="jp-tone-row">
-          <label><span>${isChat ? '机器人名' : '系统名'}</span><input type="text" data-tk="名字" maxlength="8" value="${esc(tone.名字 || '')}"></label>
-          <label><span>称呼${isChat ? '群友' : '你'}</span><input type="text" data-tk="称呼" maxlength="8" value="${esc(tone.称呼 || '')}"></label>
-        </div>
-        ${presets.length ? `<div class="jp-tone-pre">${presets.map((p, i) => `<button type="button" data-tp="${i}" aria-pressed="${String(tone.预设 === p.预设)}">${esc(p.预设)}</button>`).join('')}</div>` : ''}
-        <label class="jp-tone-desc"><span>性格与说话方式</span><textarea data-tk="描述" maxlength="120" rows="2">${esc(tone.描述 || '')}</textarea></label>
-        <div class="jp-tone-acts">
-          <button type="button" class="jp-btn" data-tone-cancel>取消</button>
-          <button type="button" class="jp-btn pri" data-tone-save>保存口吻</button>
-        </div>
-      </div>`;
-      let curPreset = tone.预设 || null;
-      const nmIn = box.querySelector('[data-tk="名字"]');
-      const callIn = box.querySelector('[data-tk="称呼"]');
-      const descIn = box.querySelector('[data-tk="描述"]');
-      box.querySelectorAll('[data-tp]').forEach((b) => b.addEventListener('click', () => {
-        const p = presets[Number(b.dataset.tp)];
-        if (!p) return;
-        curPreset = p.预设;
-        nmIn.value = (isChat ? p.名字 : p.自称) || nmIn.value;
-        callIn.value = p.称呼 || callIn.value;
-        descIn.value = p.描述 || '';
-        box.querySelectorAll('[data-tp]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-      }));
-      descIn.addEventListener('input', () => {
-        curPreset = null;
-        box.querySelectorAll('[data-tp]').forEach((x) => x.setAttribute('aria-pressed', 'false'));
-      });
-      box.querySelector('[data-tone-cancel]').addEventListener('click', () => { open = false; renderBox(); });
-      box.querySelector('[data-tone-save]').addEventListener('click', async () => {
-        const r = await act('改口吻', { 名字: nmIn.value, 称呼: callIn.value, 预设: curPreset, 描述: descIn.value });
-        if (!r.ok) { toast(root, r.why || '没存上'); return; }
-        open = false;
-        toast(root, '口吻已更新，下一轮正文起生效');
+    if (btn && box) {
+      const isChat = (curG && curG.类型 === '跨时代聊天群') || !!(INFO && INFO.口吻预设 === '群主机器人');
+      const presets = Array.isArray(INFO && INFO.口吻预设)
+        ? INFO.口吻预设
+        : ((BRIDGE && BRIDGE.tones && (isChat ? BRIDGE.tones.群主机器人 : BRIDGE.tones.系统)) || []);
+      let open = false;
+      function renderBox() {
+        if (!open) { box.hidden = true; box.replaceChildren(); return; }
+        const tone = (curG && curG.口吻) || {};
+        box.hidden = false;
+        box.innerHTML = `<div class="jp-tone-in">
+          <div class="jp-tone-row">
+            <label><span>${isChat ? '机器人名' : '系统名'}</span><input type="text" data-tk="名字" maxlength="8" value="${esc(tone.名字 || '')}"></label>
+            <label><span>称呼${isChat ? '群友' : '你'}</span><input type="text" data-tk="称呼" maxlength="8" value="${esc(tone.称呼 || '')}"></label>
+          </div>
+          ${presets.length ? `<div class="jp-tone-pre">${presets.map((p, i) => `<button type="button" data-tp="${i}" aria-pressed="${String(tone.预设 === p.预设)}">${esc(p.预设)}</button>`).join('')}</div>` : ''}
+          <label class="jp-tone-desc"><span>性格与说话方式</span><textarea data-tk="描述" maxlength="120" rows="2">${esc(tone.描述 || '')}</textarea></label>
+          <div class="jp-tone-acts">
+            <button type="button" class="jp-btn" data-tone-cancel>取消</button>
+            <button type="button" class="jp-btn pri" data-tone-save>保存口吻</button>
+          </div>
+        </div>`;
+        let curPreset = tone.预设 || null;
+        const nmIn = box.querySelector('[data-tk="名字"]');
+        const callIn = box.querySelector('[data-tk="称呼"]');
+        const descIn = box.querySelector('[data-tk="描述"]');
+        box.querySelectorAll('[data-tp]').forEach((b) => b.addEventListener('click', () => {
+          const p = presets[Number(b.dataset.tp)];
+          if (!p) return;
+          curPreset = p.预设;
+          nmIn.value = (isChat ? p.名字 : p.自称) || nmIn.value;
+          callIn.value = p.称呼 || callIn.value;
+          descIn.value = p.描述 || '';
+          box.querySelectorAll('[data-tp]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+        }));
+        descIn.addEventListener('input', () => {
+          curPreset = null;
+          box.querySelectorAll('[data-tp]').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+        });
+        box.querySelector('[data-tone-cancel]').addEventListener('click', () => { open = false; renderBox(); });
+        box.querySelector('[data-tone-save]').addEventListener('click', async () => {
+          const r = await act('改口吻', { 名字: nmIn.value, 称呼: callIn.value, 预设: curPreset, 描述: descIn.value }, { deferRefresh: true });
+          if (!r.ok) { toast(root, r.why || '没存上'); return; }
+          if (r.stat && r.stat.金手指) {
+            curG = r.stat.金手指;
+            const t2 = curG.口吻 || {};
+            const nmEl = root.querySelector('.jp-nm b');
+            const subEl = root.querySelector('.jp-nm span');
+            if (nmEl) nmEl.textContent = t2.名字 || INFO.默认名 || '系统';
+            if (subEl) subEl.textContent = `${curG.类型}${t2.预设 ? ' · ' + t2.预设 : ' · 自定口吻'}`;
+            notifyStat(r.stat, '改口吻');
+          }
+          open = false;
+          renderBox();
+          toast(root, '口吻已更新，下一轮正文起生效');
+        });
+      }
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        open = !open;
+        renderBox();
       });
     }
-    btn.addEventListener('click', () => {
-      if (btn.disabled) return;
-      open = !open;
-      renderBox();
-    });
-    // 全金手指通用：待入账卡片的“舍弃/不学”与任务卡片的“两步确认删除”委托监听
+    // 全金手指通用：待入账卡片的“舍弃/不学”与任务卡片的“两步确认删除”委托监听（走局部 swap，不触发整页重挂丢滚动）
     if (!root.__dlLedgerBound) {
       root.__dlLedgerBound = true;
       root.addEventListener('click', async (e) => {
@@ -15273,14 +15477,17 @@ function DLGF_SHARED(GF, INFO, BRIDGE) {
             tkDel.disabled = true;
             const idx = Number(wrap.dataset.tkIdx);
             const title = wrap.dataset.tkTitle || '';
-            const r = await act('删除任务', { idx: Number.isInteger(idx) ? idx : -1, 标题: title });
+            const r = await act('删除任务', { idx: Number.isInteger(idx) ? idx : -1, 标题: title }, { deferRefresh: true });
             if (!r.ok) {
               tkDel.disabled = false;
               toast(root, r.why || '删除任务失败');
               return;
             }
             toast(root, `已删除任务「${r.标题 || title}」`);
-            if (r.stat && r.stat.金手指) swap(root, 'tasks', tasks(r.stat.金手指, r.stat, kit));
+            if (r.stat && r.stat.金手指) {
+              swap(root, 'tasks', tasks(r.stat.金手指, r.stat, kit));
+              notifyStat(r.stat, '删除任务', { idx: Number.isInteger(idx) ? idx : -1, 标题: r.标题 || title });
+            }
           }
           return;
         }
@@ -15291,14 +15498,17 @@ function DLGF_SHARED(GF, INFO, BRIDGE) {
         const rawIdx = Number(dropBtn.dataset.dropIdx);
         const name = dropBtn.dataset.dropName || '';
         dropBtn.disabled = true;
-        const r = await act('舍弃待入账', { idx: Number.isInteger(rawIdx) ? rawIdx : -1, 名称: name });
+        const r = await act('舍弃待入账', { idx: Number.isInteger(rawIdx) ? rawIdx : -1, 名称: name }, { deferRefresh: true });
         if (!r.ok) {
           dropBtn.disabled = false;
           toast(root, r.why || '舍弃失败');
           return;
         }
         toast(root, `已舍弃「${r.名称 || name}」`);
-        if (r.stat && r.stat.金手指) swap(root, 'ledger', ledger(r.stat.金手指, 0));
+        if (r.stat && r.stat.金手指) {
+          swap(root, 'ledger', ledger(r.stat.金手指, 0));
+          notifyStat(r.stat, '舍弃待入账', { idx: Number.isInteger(rawIdx) ? rawIdx : -1, 名称: r.名称 || name });
+        }
       });
     }
   }
@@ -15319,7 +15529,7 @@ function DLGF_SHARED(GF, INFO, BRIDGE) {
           <div class="jp-tk-b">
             <div class="jp-tk-t"><b>${esc(t.标题)}</b>${t.状态 === '进行中' ? `<time data-k="${d != null && d <= 1 ? 'soon' : ''}">${esc(due)}</time>` : ''}</div>
             <p class="jp-tk-c">${esc(t.内容)}</p>
-            <div class="jp-tk-f"><span class="g"${tier ? ` data-tier="${tier}" style="color:var(--c1)"` : ''}>${esc(t.奖励)}</span>${t.失败 && t.失败 !== '无' ? `<span class="l">${esc(t.失败)}</span>` : ''}<span class="jp-tk-del" data-tk-ctrl data-tk-idx="${idx}" data-tk-title="${esc(t.标题)}"><button type="button" class="jp-rw-drop" data-tk-del="arm" ${lock ? 'disabled' : ''}>删除</button><span data-tk-confirm hidden><button type="button" class="jp-rw-drop" data-tk-del="ok" ${lock ? 'disabled' : ''}>确认删除</button><button type="button" class="jp-rw-drop" data-tk-del="cancel">取消</button></span></span></div>
+            <div class="jp-tk-f"><span class="g"${tier ? ` data-tier="${tier}"` : ''}>${esc(t.奖励)}</span>${t.失败 && t.失败 !== '无' ? `<span class="l">${esc(t.失败)}</span>` : ''}<span class="jp-tk-del" data-tk-ctrl data-tk-idx="${idx}" data-tk-title="${esc(t.标题)}"><button type="button" class="jp-rw-drop" data-tk-del="arm" ${lock ? 'disabled' : ''}>删除</button><span data-tk-confirm hidden><button type="button" class="jp-rw-drop" data-tk-del="ok" ${lock ? 'disabled' : ''}>确认删除</button><button type="button" class="jp-rw-drop" data-tk-del="cancel">取消</button></span></span></div>
           </div>
           ${t.状态 !== '进行中' ? `<span class="jp-tk-stamp">${t.状态 === '已完成' ? '完成' : '失败'}</span>` : ''}
         </article>`;
@@ -15359,6 +15569,7 @@ function DLGF_SHARED(GF, INFO, BRIDGE) {
   function swap(root, part, html) {
     const old = root.querySelector(`[data-part="${part}"]`);
     const nu = frag(html);
+    if (nu && typeof nu.setAttribute === 'function') nu.setAttribute('data-swapped', '1');
     if (old && nu) old.replaceWith(nu);
     return nu;
   }
@@ -15439,11 +15650,12 @@ function DLGF_SHARED(GF, INFO, BRIDGE) {
 ${INFO && INFO.key && !SYS_KEY[GF] && Array.isArray(INFO.色) ? `:is(.jp,.jp-dk,.sx)[data-sys="${String(INFO.key).replace(/[^a-z0-9-]/g, '')}"]{--s1:${INFO.色[0] || '#5FE3F0'};--s2:${INFO.色[1] || '#04141c'};--sg:color-mix(in srgb,${INFO.色[0] || '#5FE3F0'} 45%,transparent);--s3:${INFO.色[2] || '#FFD36B'}}` : ''}
 
 #dl-root .jp [data-tier="白"]{--c1:#F4F1EA;--c2:#A9A291;--cg:rgba(244,241,234,.28)}
-#dl-root .jp [data-tier="黄"]{--c1:#F2D46B;--c2:#C08A17;--cg:rgba(242,212,107,.36)}
+#dl-root .jp [data-tier="黄"]{--c1:#FFF066;--c2:#C9A818;--cg:rgba(255,240,102,.38)}
 #dl-root .jp [data-tier="紫"]{--c1:#C3A2F2;--c2:#4E2585;--cg:rgba(176,138,224,.44)}
 #dl-root .jp [data-tier="红"]{--c1:#F0565E;--c2:#7A111B;--cg:rgba(224,71,79,.5)}
-#dl-root .jp [data-tier="金"]{--c1:#F6D877;--c2:#B8891F;--cg:rgba(240,207,106,.55)}
-#dl-root .jp [data-tier="彩"]{--c1:#FFE45C;--c2:#6C7BFF;--cg:rgba(255,228,92,.45)}
+#dl-root .jp [data-tier="金"]{--c1:#FFAE34;--c2:#9E5608;--cg:rgba(255,174,52,.55)}
+#dl-root .jp [data-tier="彩"]{--c1:#7CE8FF;--c2:#C97BFF;--cg:rgba(124,232,255,.48);--rb:linear-gradient(98deg,#FF6B8B 0%,#FFB84D 24%,#5CE6A0 50%,#4DC9FF 76%,#C97BFF 100%);--rb-tx:linear-gradient(95deg,#FF85A1 0%,#FFD166 26%,#6FF2B3 52%,#66D9FF 78%,#D896FF 100%)}
+#dl-root .jp [data-tier="纪念"]{--c1:#FF8AD8;--c2:#9B5DE5;--cg:rgba(255,138,216,.42);--rb:linear-gradient(98deg,#FF7EB3 0%,#FFB86C 52%,#C98BFF 100%);--rb-tx:linear-gradient(95deg,#FF94C2 0%,#FFD08A 52%,#D8A6FF 100%)}
 #dl-root .jp [data-tier="厄"]{--c1:#A49FB1;--c2:#0A090D;--cg:rgba(0,0,0,.9)}
 #dl-root .jp [data-tier="绝"]{--c1:#E0263B;--c2:#060509;--cg:rgba(150,10,26,.6)}
 
@@ -15452,7 +15664,7 @@ ${INFO && INFO.key && !SYS_KEY[GF] && Array.isArray(INFO.色) ? `:is(.jp,.jp-dk,
 #dl-root .jp button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
 #dl-root .jp :focus-visible{outline:1px solid var(--s1);outline-offset:2px}
 #dl-root .jp p{margin:0}#dl-root .jp h4,#dl-root .jp h5{margin:0}
-#dl-root .jp-in>*{animation:jpRise .55s var(--ease) both;animation-delay:calc(var(--i,0) * 60ms)}
+#dl-root .jp.jp-in>:not([data-swapped]){animation:jpRise .55s var(--ease) both;animation-delay:calc(var(--i,0) * 60ms)}
 
 #dl-root .jp-lock{padding:8px 16px;font:600 12px/1.5 var(--sans);color:var(--warn);background:rgba(255,193,90,.09);border-bottom:1px solid rgba(255,193,90,.28)}
 #dl-root .jp-caveat{padding:10px 20px 14px;font:11.5px/1.55 var(--sans);color:var(--tx3);border-top:1px solid var(--ln)}
@@ -15507,6 +15719,10 @@ ${INFO && INFO.key && !SYS_KEY[GF] && Array.isArray(INFO.色) ? `:is(.jp,.jp-dk,
 #dl-root .jp .jp-seg button[aria-pressed="true"]{color:var(--s2);background:var(--s1)}
 #dl-root .jp-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 7px;font:600 11px/1.5 var(--mono);letter-spacing:.06em;color:var(--tx2);border:1px solid var(--ln2)}
 #dl-root .jp-chip[data-tier]{color:var(--c1);border-color:color-mix(in srgb,var(--c1) 45%,transparent);background:color-mix(in srgb,var(--c1) 8%,transparent)}
+#dl-root .jp-chip[data-tier="彩"]{border-color:transparent;border-image:var(--rb) 1;background:linear-gradient(98deg,rgba(255,107,139,.15),rgba(255,184,77,.12) 25%,rgba(92,230,160,.12) 50%,rgba(77,201,255,.15) 75%,rgba(201,123,255,.17));color:#8BE9FF;font-weight:700}
+#dl-root .jp-chip[data-tier="彩"]>span{display:inline-block;background:var(--rb-tx);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+#dl-root .jp-chip[data-tier="纪念"]{border-color:transparent;border-image:var(--rb) 1;background:linear-gradient(98deg,rgba(255,126,179,.15),rgba(255,184,108,.12) 52%,rgba(201,139,255,.16));color:#FF94C2;font-weight:700}
+#dl-root .jp-chip[data-tier="纪念"]>span{display:inline-block;background:var(--rb-tx);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
 
 #dl-root .jp-tks{display:grid;gap:8px}
 #dl-root .jp-tk{--kc:var(--tx3);position:relative;display:grid;grid-template-columns:26px minmax(0,1fr);background:rgba(255,255,255,.025);border:1px solid var(--ln);overflow:hidden;transition:border-color .3s,background .3s}
@@ -15523,7 +15739,7 @@ ${INFO && INFO.key && !SYS_KEY[GF] && Array.isArray(INFO.色) ? `:is(.jp,.jp-dk,
 #dl-root .jp-tk-t time[data-k="soon"]{color:var(--warn)}
 #dl-root .jp-tk-c{margin-top:3px;color:var(--tx2);font-size:12.5px}
 #dl-root .jp-tk-f{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:7px;font-size:11.5px;color:var(--tx3)}
-#dl-root .jp-tk-f .g{color:var(--tx)}#dl-root .jp-tk-f .g::before{content:"奖 ";color:var(--kc);font-family:var(--mono)}
+#dl-root .jp-tk-f .g{color:var(--tx)}#dl-root .jp-tk-f .g[data-tier]{color:var(--c1)}#dl-root .jp-tk-f .g[data-tier="彩"]{display:inline-block;background:var(--rb-tx);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;font-weight:700}#dl-root .jp-tk-f .g::before{content:"奖 ";color:var(--kc);-webkit-text-fill-color:var(--kc);font-family:var(--mono)}
 #dl-root .jp-tk-f .l::before{content:"罚 ";color:var(--bad);font-family:var(--mono)}
 #dl-root .jp-tk-del{margin-left:auto;display:inline-flex;align-items:center;gap:4px}
 #dl-root .jp-tk[data-s="已完成"],#dl-root .jp-tk[data-s="已失败"]{opacity:.55}
@@ -15534,13 +15750,14 @@ ${INFO && INFO.key && !SYS_KEY[GF] && Array.isArray(INFO.色) ? `:is(.jp,.jp-dk,
 
 #dl-root .jp-lg{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
 #dl-root .jp-rw{position:relative;padding:10px 12px 10px 15px;border:1px solid color-mix(in srgb,var(--c1,#888) 30%,transparent);background:linear-gradient(100deg,color-mix(in srgb,var(--c1,#888) 13%,transparent),transparent 70%),rgba(0,0,0,.25);overflow:hidden}
+#dl-root .jp-rw[data-tier="彩"]{border-color:transparent;border-image:var(--rb) 1;background:linear-gradient(100deg,rgba(255,107,139,.11),rgba(77,201,255,.10) 42%,rgba(201,123,255,.11) 70%,transparent 88%),rgba(0,0,0,.28)}
 #dl-root .jp-rw::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--c1,#888);box-shadow:0 0 10px var(--c1,#888)}
-#dl-root .jp-rw[data-tier="彩"]::before{background:linear-gradient(180deg,#FF5A5F,#FFE45C,#5FD88A,#3FC1F0,#D96BFF)}
+#dl-root .jp-rw[data-tier="彩"]::before{background:linear-gradient(180deg,#FF6B8B,#FFB84D,#5CE6A0,#4DC9FF,#C97BFF);box-shadow:0 0 10px rgba(124,232,255,.55)}
 #dl-root .jp-rw[data-tier="金"]::after,#dl-root .jp-rw[data-tier="彩"]::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 40%,rgba(255,240,190,.16) 50%,transparent 60%);background-size:250% 100%;animation:qyShine 4.4s var(--ease) infinite;pointer-events:none}
 #dl-root .jp-rw-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #dl-root .jp-rw-h b{font:700 14.5px/1.35 var(--serif);color:#fff}
 #dl-root .jp-rw-t{flex:none;padding:1px 5px;font:800 10.5px/1.4 var(--mono);color:#0b0c10;background:var(--c1,#888)}
-#dl-root .jp-rw[data-tier="彩"] .jp-rw-t{background:linear-gradient(90deg,#FF5A5F,#FFE45C,#3FC1F0,#D96BFF)}
+#dl-root :is([data-tier="彩"],[data-tier="纪念"]) .jp-rw-t,#dl-root .jp-rw-t:is([data-tier="彩"],[data-tier="纪念"]){background:var(--rb);color:#0b0c10}
 #dl-root .jp-rw-x{margin-left:auto;flex:none;padding:1px 6px;font:700 10.5px/1.4 var(--mono);letter-spacing:.08em;color:var(--s3);border:1px solid color-mix(in srgb,var(--s3) 55%,transparent);text-shadow:0 0 6px var(--s3)}
 #dl-root .jp-rw p{margin-top:4px;color:var(--tx2);font-size:12px}
 #dl-root .jp-rw-f{display:flex;align-items:center;gap:10px;margin-top:7px;font:600 10.5px/1 var(--mono);color:var(--tx3);letter-spacing:.06em;flex-wrap:wrap}
@@ -15594,7 +15811,7 @@ ${INFO && INFO.key && !SYS_KEY[GF] && Array.isArray(INFO.色) ? `:is(.jp,.jp-dk,
 [data-dlp-theme] .sx[data-sys="sign"]::after{content:"签";position:absolute;right:14px;bottom:10px;z-index:-1;display:grid;place-items:center;width:46px;height:46px;font:900 26px/1 var(--dlp-serif,serif);color:rgba(230,181,98,.22);border:2px solid rgba(230,181,98,.22);transform:rotate(-10deg)}
 [data-dlp-theme] .sx[data-sys="sign"].in::after{animation:sxStamp .7s .25s cubic-bezier(.7,0,.2,1) both}
 [data-dlp-theme] .sx[data-sys="gacha"]{padding-top:18px;background:linear-gradient(180deg,#1a1222,#0b0810);border-color:rgba(255,179,65,.4)}
-[data-dlp-theme] .sx[data-sys="gacha"]::before{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:linear-gradient(90deg,#F4F1EA 0 16.6%,#F2D46B 0 33.3%,#C3A2F2 0 50%,#F0565E 0 66.6%,#F6D877 0 83.3%,transparent 0),conic-gradient(from var(--qa,0deg),#FF5A5F,#FFE45C,#3FC1F0,#D96BFF,#FF5A5F);animation:qyHue 4s linear infinite}
+[data-dlp-theme] .sx[data-sys="gacha"]::before{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:linear-gradient(90deg,#F4F1EA 0 16.6%,#FFF066 0 33.3%,#C3A2F2 0 50%,#F0565E 0 66.6%,#FFAE34 0 83.3%,transparent 0),conic-gradient(from var(--qa,0deg),#FF6B8B,#FFB84D,#5CE6A0,#4DC9FF,#C97BFF,#FF6B8B);animation:qyHue 4s linear infinite}
 [data-dlp-theme] .sx[data-sys="gacha"]::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(100deg,transparent 35%,rgba(255,236,190,.12),transparent 65%);transform:translateX(-100%);animation:sxSweep 3.4s cubic-bezier(.2,.7,.2,1) infinite}
 [data-dlp-theme] .sx[data-sys="chat"]{background:linear-gradient(180deg,#0c201d,#061210);border-color:rgba(124,245,200,.4);border-left:3px solid var(--s1)}
 [data-dlp-theme] .sx[data-sys="chat"] .sx-ding{font-size:13px;letter-spacing:.1em}
@@ -16870,7 +17087,11 @@ async function watchCrossPart() {
     try {
       const log = guardSect(before && before.stat_data, variables && variables.stat_data, Math.random, { heir: takeHeirPass(), externalRepair: extRepair });
       if (log && log.log.length) console.info('[斗罗ZOD] 宗门血脉把关', log.log);
-      if (extRepair && variables && variables.stat_data) refreshDerived(variables.stat_data, { skipGodGuard: true });
+      if ((extRepair || (log && log.bloodChanged)) && variables && variables.stat_data) {
+        const savedTips = Array.isArray(variables.stat_data.脚本提醒) ? variables.stat_data.脚本提醒.slice() : null;
+        refreshDerived(variables.stat_data, { skipGodGuard: extRepair });
+        if (savedTips) variables.stat_data.脚本提醒 = savedTips;
+      }
     } catch (e) {
       console.error('[斗罗ZOD] 宗门血脉把关失败，宗门与血脉保持 AI 写的样子', e);
     }

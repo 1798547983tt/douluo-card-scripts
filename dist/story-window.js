@@ -1,4 +1,4 @@
-// 斗罗远程正文 story-window.js 3.4.0
+// 斗罗远程正文 story-window.js 3.5.0
 // 斗罗剧情窗口：由 源码/build.py 生成，勿手改。规则见 源码/开局/窗口.js，接线见 源码/开局/剧情窗口.js。
 /* 斗罗变量 · 共用规则（纯函数，不碰 z、不碰宿主）
  * 构建时原样拼进 ZOD 脚本；测试时用 vm 载入。
@@ -147,11 +147,37 @@ function inHeroSpan(index, key, explicit) {
   const lo = sjEnd != null ? sjEnd : PART_START.神界;
   return key > lo && key <= yxEnd;
 }
+// 斗3《龙王传说前史篇》第 4–14 幕（16346–22625 年凡间历史）与《神界传说》时间重叠：
+// 当玩家开局选斗3 或当前已在斗3 凡间线（未显式切入神界时层）且未越过斗3 正篇终局时，粘性保持归属“斗3”
+function explicitDou3Track(index, hint) {
+  if (!hint) return false;
+  if (hint === '斗3') return true;
+  if (!isObj(hint)) return false;
+  if (hint.时层 === '神界') return false;
+  if (hint.当前部 === '斗3') return true;
+  if (typeof hint.幕 === 'string' && hint.幕) {
+    const d3 = ((index && index.部) || []).find((b) => b.名 === '斗3');
+    if (d3) {
+      if (d3.前史篇 && hint.幕.startsWith(d3.前史篇)) return true;
+      if (d3.前史.some((a) => a[0] === hint.幕) || d3.正篇.some((a) => a[0] === hint.幕)) return true;
+    }
+  }
+  return false;
+}
+function inDou3MortalSpan(index, key) {
+  const d3End = partEnd(index, '斗3');
+  if (d3End == null) return false;
+  const d2End = partEnd(index, '斗2');
+  const lo = d2End != null ? d2End : PART_START.斗2;
+  return key > lo && key <= d3End;
+}
 /** 剧情归哪一部管（= 当前部）：先按部起点落到日历上的部；过了这一部正篇的结尾，就归下一部（下一部的前史）。
- *  若明确在《唐门英雄传》支线（或从神界传说在神界时层延续下来），在英雄传尾声前都保持为“英雄”，之后并入“斗4”。 */
+ *  若明确在《唐门英雄传》支线（或从神界传说在神界时层延续下来），在英雄传尾声前都保持为“英雄”，之后并入“斗4”；
+ *  若明确在《龙王传说》凡间线（含 16346–22625 年与神界传说重叠的凡间前史）且未入神界时层，在斗3 终局前保持为“斗3”。 */
 function contentPart(index, key, hint) {
   if (!isNum(key)) return null;
   if (wantsHeroTrack(index, hint) && inHeroSpan(index, key, explicitHeroTrack(index, hint))) return '英雄';
+  if (explicitDou3Track(index, hint) && inDou3MortalSpan(index, key)) return '斗3';
   const p = partOf(key);
   if (!p) return null;
   const end = partEnd(index, p);
@@ -194,7 +220,9 @@ function locateAct(index, key, prev, hint, opts) {
   if (!index || !isNum(key)) return { ...EMPTY_LOC };
   const explicitHero = explicitHeroTrack(index, hint) || explicitHeroTrack(index, prev);
   const useHero = explicitHero || wantsHeroTrack(index, hint) || wantsHeroTrack(index, prev);
-  const part = useHero && inHeroSpan(index, key, explicitHero) ? '英雄' : partOf(key);
+  const hintBlocksDou3 = hint === '神界' || hint === '英雄' || (isObj(hint) && (hint.时层 === '神界' || (hint.当前部 && hint.当前部 !== '斗3')));
+  const useDou3 = !useHero && !hintBlocksDou3 && (explicitDou3Track(index, hint) || explicitDou3Track(index, prev)) && inDou3MortalSpan(index, key);
+  const part = useHero && inHeroSpan(index, key, explicitHero) ? '英雄' : useDou3 ? '斗3' : partOf(key);
   const books = index.部 || [];
   const book = books.find((b) => b.名 === part);
   const heroBook = books.find((b) => b.名 === '英雄');
@@ -2591,7 +2619,7 @@ function parseActText(text) {
   return out;
 }
 
-const DL_BOOK = {"repo": "1798547983tt/douluo-card-scripts", "major": 3, "min": "3.4.0", "cdns": ["https://testingcf.jsdelivr.net/gh/", "https://cdn.jsdelivr.net/gh/", "https://fastly.jsdelivr.net/gh/"], "channels": ["https://testingcf.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://cdn.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://fastly.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://raw.githubusercontent.com/1798547983tt/douluo-card-scripts/main/channels.json"], "wait": 4000};
+const DL_BOOK = {"repo": "1798547983tt/douluo-card-scripts", "major": 3, "min": "3.5.0", "cdns": ["https://testingcf.jsdelivr.net/gh/", "https://cdn.jsdelivr.net/gh/", "https://fastly.jsdelivr.net/gh/"], "channels": ["https://testingcf.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://cdn.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://fastly.jsdelivr.net/gh/1798547983tt/douluo-card-scripts@main/channels.json", "https://raw.githubusercontent.com/1798547983tt/douluo-card-scripts/main/channels.json"], "wait": 4000};
 /* 斗罗世界书：远程安装与更新（设计见 变量系统/远程世界书/设计.md）
  * 卡里可以不带世界书（轻量版），开局页或剧情窗口面板从 jsDelivr 下载整本，按酒馆自己“导入卡内世界书”的三步写进去：
  *   convertCharacterBook → saveWorldInfo(名, 数据, true) → updateWorldInfoList（都在 SillyTavern.getContext() 里）。
