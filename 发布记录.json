@@ -989,5 +989,72 @@
         "part-04.json": "f4cd0343cfbbc19b77eaedfff5acb8782cc508bfea90fb3962c8fff240514e54"
       }
     }
+  },
+  "3.5.1": {
+    "files": {
+      "floor.js": "5e1fe3450842de2e15f8e12906bc6ee5153e0c453e898a8fa7203274eeb67ffd",
+      "zod.js": "7b38f35d962c14e1abc0a4840bdeb1b14fe6be10ade26197cde6da2cdfae015f",
+      "story-window.js": "6113075140704cd4451d3ed41e9f6781185dc9310328a5881f365afb668d0776",
+      "opening.js": "000c9035a5f67a6d957ee2990fe97d977d0c823f515a9f827c74a0a6b673d024",
+      "workshop.js": "eeba9f23243a1f0d3b385e734445ff3befe59e377ee6a25f03743a11576bce7a",
+      "phone.js": "01cff8e926ef7ba9dbee9248f366f63e5ecb0be6317f72b60eaa405a6c965f02",
+      "status-bar.js": "8c52d25be7818eb3196fe0e4dd7f50957a7bc1c4ddae195156dd71389fa367e3",
+      "core-wannianheimu.js": "4b94bb0e42dbb4408afe4cc2b0aca84a4fd1c69962563516a9dcf70c245f850e",
+      "core-quanyuanjiahao.js": "6dddadc7652bbaaa44e3e33d056177a77ad1baed6be211c89b1a933c621ac3bc",
+      "core-shenjiewuran.js": "14e103bed45d3f457d198d1bbcaba792c530dd3678aca1cbc8ed39dc5d58f2ba",
+      "core-zuojianqiukong.js": "7854e0e6335ae6bc91d9625eea8e0a67be603bc48a600a9180529240379a5f98",
+      "core-zhushenweiguan.js": "c398c9b81318062b0e9e1c070d7c406e9711fc5b7eb807a52d9f6e75c23730ef",
+      "core-yiguanxiuluo.js": "32c67f037a22ea277ca19a905b47b5815ceac7c52ec236b65c0b9803c9b62137",
+      "core-zhutianliechang.js": "a87d4b9e39e7c70969f9594eab3545aaba5fb7970b55f3d8b4b6dd9f5fd28d27",
+      "core-qianchenhuixiang.js": "d2e7116b5cc02e0ec72cc812aee39509fdf543a46c7e50281253bb2301f988b4",
+      "gf-weilaimoniqi.js": "5f63a9f4cdca9b363f9cb5151caa65dd12e4c493425c03fcf8234cd11354aa83",
+      "gf-shenlanjiadian.js": "a79f99fd6a5151b5b136452817556a02fc68fdab5e6bbf9003b2f769e364e550",
+      "gf-zhutiandaida.js": "463f5793820f868429988c319e5f5d6479d7ede3fb9a766d50ddf5cf42689c14",
+      "gf-qiandaodaka.js": "87eac56b85b1be17389a60003633e028e223299f2c1eb4aff8705581374dbb3d",
+      "gf-choujiang.js": "ef7a6dfa20238c970f69de3d0b9a7a5e452861d1fcc7530a466ff52c8bee7b37",
+      "gf-kuashidailiaotianqun.js": "fca277f0409eeeea8fe10ad36330406e3a3ba16350ff8b3553b269c6e9035cc4",
+      "sect-bloodline.js": "ed2bd41f84896032717797f9eaa4c7e12401b6723061654209224830e41aa517",
+      "tianji.js": "f1af0dd85bdb5c09c8deaf70c700cb409398fae56beb510c4da1f6a268961814",
+      "avatar.js": "c1fd4abd59127ed97593ad18513e4dae25b0706915a494ca7a51fbe9416b0fea",
+      "release.json": "3878b3b3b22c87c87614d3068b5fd27dbcafaf414dfb3d86883cfe3deb8c3233"
+    },
+    "scripts": {
+      "floor.js": "斗罗楼层",
+      "zod.js": "斗罗ZOD",
+      "story-window.js": "斗罗剧情窗口",
+      "opening.js": "斗罗开局",
+      "workshop.js": "斗罗创意工坊",
+      "phone.js": "斗罗小手机",
+      "status-bar.js": "斗罗状态栏",
+      "core-wannianheimu.js": "斗罗核心·万年黑幕",
+      "core-quanyuanjiahao.js": "斗罗核心·全员嘉豪",
+      "core-shenjiewuran.js": "斗罗核心·神界污染",
+      "core-zuojianqiukong.js": "斗罗核心·做减求空",
+      "core-zhushenweiguan.js": "斗罗核心·诸神围观",
+      "core-yiguanxiuluo.js": "斗罗核心·衣冠修罗",
+      "core-zhutianliechang.js": "斗罗核心·诸天猎场",
+      "core-qianchenhuixiang.js": "斗罗核心·前尘回响",
+      "gf-weilaimoniqi.js": "斗罗金手指·未来模拟器",
+      "gf-shenlanjiadian.js": "斗罗金手指·深蓝加点",
+      "gf-zhutiandaida.js": "斗罗金手指·诸天代打",
+      "gf-qiandaodaka.js": "斗罗金手指·签到打卡",
+      "gf-choujiang.js": "斗罗金手指·抽奖",
+      "gf-kuashidailiaotianqun.js": "斗罗金手指·跨时代聊天群",
+      "sect-bloodline.js": "斗罗宗门血脉",
+      "tianji.js": "斗罗天机"
+    },
+    "book": {
+      "书版本": "23ff7800e0f9",
+      "标签": "3.5.1",
+      "条数": 1398,
+      "字节": 19508831,
+      "files": {
+        "manifest.json": "a883603875d0f97e5c93b78d7da2f1c7a0a47a120312fec75bc1abd366a6577b",
+        "part-01.json": "cd07457b380c574799b3dc2c6f4e6a95a7185d85f55e2b5a0c41c2860beea297",
+        "part-02.json": "7aaf1f10432f2a2b6d1691de5ea7e13b843f2cdf611e9dc7ef7bdc6952e29ccb",
+        "part-03.json": "96356a7e8680e1fb441c2ffe4be2a43458fd62381a6b30a248227808f9941580",
+        "part-04.json": "27c1e26f1a33120c29cfd12f693f02d7717d280f3799ab5ac8ebdd3698168a2a"
+      }
+    }
   }
 }
